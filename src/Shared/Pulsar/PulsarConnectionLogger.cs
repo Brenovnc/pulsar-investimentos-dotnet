@@ -13,9 +13,6 @@ namespace Shared.Pulsar;
 public sealed class PulsarConnectionLogger(IPulsarClient client, ILogger<PulsarConnectionLogger> logger, string serviceName)
     : BackgroundService
 {
-    /// <summary>Workers have no HTTP port; the Docker healthcheck tests for this file.</summary>
-    public static readonly string HealthFile = Path.Combine(Path.GetTempPath(), "healthy");
-
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         logger.LogInformation("{Service} connecting to Pulsar...", serviceName);
@@ -35,12 +32,12 @@ public sealed class PulsarConnectionLogger(IPulsarClient client, ILogger<PulsarC
                 if (state == ReaderState.Connected)
                 {
                     logger.LogInformation("{Service} connected to Pulsar", serviceName);
-                    File.WriteAllText(HealthFile, "ok");
+                    HealthFile.MarkHealthy();
                 }
                 else
                 {
                     logger.LogWarning("{Service} Pulsar connection state: {State}", serviceName, state);
-                    File.Delete(HealthFile);
+                    HealthFile.MarkUnhealthy();
                 }
                 if (state is ReaderState.Closed or ReaderState.Faulted) break;
             }

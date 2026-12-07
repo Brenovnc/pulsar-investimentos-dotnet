@@ -5,3 +5,5 @@ bin/
 obj/
 .vs/
 *.user
+__pycache__/
+.pytest_cache/

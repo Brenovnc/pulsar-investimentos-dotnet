@@ -44,9 +44,13 @@ public class SubscriptionValidatorTests
         Assert.Equal(valid, errors.Count == 0);
     }
 
-    [Fact]
-    public void Asset_is_normalized()
+    [Theory]
+    [InlineData("  petr4 ", "PETR4")]
+    [InlineData("PETR4.SA", "PETR4")]
+    [InlineData("bova11.sa", "BOVA11")]
+    public void Asset_is_normalized(string input, string expected)
     {
-        Assert.Equal("PETR4", SubscriptionValidator.NormalizeAsset("  petr4 "));
+        Assert.Equal(expected, SubscriptionValidator.NormalizeAsset(input));
+        Assert.Empty(SubscriptionValidator.Validate(new CreatePriceSubscriptionRequest(input, "gte", 10)));
     }
 }

@@ -1,0 +1,112 @@
+# Pulsar Investimentos (.NET)
+
+Sistema distribuído reativo, orientado a eventos sobre Apache Pulsar, que avisa cada usuário quando ativos da B3 atendem às regras dele. Reescrita em C#/.NET e Angular de um projeto acadêmico de Sistemas Distribuídos (UNIFEI, 2026).
+
+## Como rodar
+
+```powershell
+docker compose up --build
+```
+
+Interface em http://localhost:3000 e caixa de e-mails em http://localhost:8025. Para rodar em duas ou três máquinas, veja [DEPLOYMENT.md](DEPLOYMENT.md).
+
+## Ingestor e fontes de preço
+
+O ingestor mantém uma única rotina de consulta por ativo monitorado, compartilhada por todas as assinaturas (de preço ou de padrão) daquele ativo. Ele reconstrói essa demanda ao subir lendo do início o tópico compactado `desired-assets`, então reiniciá-lo não perde nada.
+
+Cada cotação vai para `raw-opportunities` com `quote_id`, `asset`, `price`, `previous_price` (a última cotação publicada do ativo, de qualquer fonte, inclusive "Simular cotação"; nula só na primeira), `timestamp` (UTC) e `source`.
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `PRICE_SOURCE` | `simulated` | `simulated` ou `brapi` |
+| `SIMULATED_INTERVAL_SECONDS` | `5` | Intervalo entre cotações simuladas de um ativo |
+| `SIMULATED_SEED` | (vazio) | Semente que torna a sequência simulada reproduzível |
+| `BRAPI_TOKEN` | (vazio) | Token da brapi.dev (opcional: PETR4, VALE3, ITUB4 e MGLU3 funcionam sem token). Só no `.env` |
+| `BRAPI_INTERVAL_SECONDS` | `300` | Intervalo entre consultas à brapi por ativo |
+| `BRAPI_MARKET_HOURS_ONLY` | `true` | Consulta a brapi só no pregão da B3 |
+| `BRAPI_MARKET_OPEN` / `BRAPI_MARKET_CLOSE` | `10:00` / `17:00` | Horário do pregão (hora de Brasília, seg-sex; feriados não são considerados) |
+
+**Simulador:** parte de um preço base (PETR4 38,50; VALE3 61,20; ITUB4 35,80; MGLU3 9,40; outros tickers recebem um preço derivado do nome, sempre o mesmo) e faz um passeio aleatório de até ±0,4% por passo. De vez em quando (8% dos passos) começa uma tendência de 3 a 6 quedas ou altas seguidas de 0,2% a 0,8% cada, para os padrões do CEP acontecerem. O preço fica entre 50% e 150% do preço base.
+
+**Falhas:** falhas temporárias da fonte (rede, HTTP 5xx/429, tempo esgotado) são repetidas até 3 vezes com espera crescente (cerca de 1 s, 2 s e 4 s). Se continuar falhando, o ativo fica como `failing` e a rotina tenta de novo no próximo intervalo, sem afetar os outros ativos. O estado de cada ativo (`starting`, `ok`, `failing` com "falhando desde" e último erro, `market_closed`, `stopped`) é publicado em `system-status` quando muda e a cada minuto.
+
+**Simular cotação:** `POST /api/quotes/simulate` com `{ "asset": "PETR4", "price": 41.5 }` publica uma cotação `source: manual` para um ativo que o usuário monitora. Limite: `RateLimit__SimulateQuotePermitLimit` envios por minuto e por usuário (padrão 6).
+
+## Alertas de preço (Pulsar Function)
+
+Cada assinatura de preço tem a sua Pulsar Function (`price-<id da assinatura>`), escrita em Python em [pulsar_function/alert_function.py](pulsar_function/alert_function.py), a única parte fora do .NET (Pulsar Functions só suportam Java, Python e Go). Ela lê `raw-opportunities`, ignora os outros ativos e publica em `alerts-price`.
+
+**Regra do cruzamento:** o alerta dispara só quando o preço cruza o alvo.
+
+| Regra | Dispara quando |
+|---|---|
+| `gte` | `previous_price` < alvo <= `price` |
+| `lte` | `previous_price` > alvo >= `price` |
+
+Sem `previous_price` (primeira cotação do ativo) não dispara. Uma assinatura criada quando o preço já satisfaz a regra também não dispara; dispara no próximo cruzamento, e de novo a cada novo cruzamento. A Function não guarda estado: o ingestor manda o preço anterior em cada cotação. Os logs dela vão para `function-logs`: uma linha por cotação do ativo e uma linha `ALERT` por alerta.
+
+**Deploy:** ao criar uma assinatura de preço, a API registra a Function pela Admin REST API do Pulsar (o código Python vai embutido na API). Ao remover, apaga a Function e a assinatura dela em `raw-opportunities`. Erros transitórios (rede, HTTP 5xx/408/429, tempo esgotado) são repetidos até 4 vezes com espera crescente. Se mesmo assim falhar, a assinatura continua gravada e a reconciliação corrige depois. Uma Function nova começa na cotação mais recente; leva alguns segundos até a instância estar rodando.
+
+**Reconciliação:** ao subir e a cada `PulsarTopics__ReconcileIntervalMinutes`, a API compara as assinaturas de preço do banco com as Functions `price-*` existentes. Ela cria as que faltam, apaga as órfãs e atualiza as que estão com configuração ou código desatualizado (o `userConfig` guarda um hash do código, então mudar o Python atualiza todas as Functions no próximo início). Esse é o único lugar que reimplanta Functions; listar assinaturas não implanta nada.
+
+**Custo:** cada Function é um processo Python no Pulsar (algumas dezenas de MB de memória), e cada uma recebe todas as cotações e descarta as dos outros ativos. Funciona bem para uma vitrine com dezenas de assinaturas; com milhares, o caminho seria uma Function por ativo ou um worker único.
+
+## Padrões (cep-worker)
+
+O cep-worker detecta três padrões em sequência de cotações, implementados como funções puras ([PatternRules.cs](src/CepWorker/Patterns/PatternRules.cs)):
+
+| Padrão | Parâmetros | Condição |
+|---|---|---|
+| `consecutive_drops` | `count` (2 a 20) | As últimas `count` variações são quedas estritas (3 quedas = 4 preços, cada um menor que o anterior). Preço repetido interrompe |
+| `consecutive_rises` | `count` (2 a 20) | O mesmo, com altas |
+| `percent_drop` | `pct`, `windowSecs` (10 a 86400) | Queda de pelo menos `pct`% entre a cotação mais antiga dentro da janela (que termina na cotação atual) e a atual |
+
+**Regra de não repetir:** um padrão dispara só na cotação que o torna verdadeiro, ou seja, quando vale agora e não valia na cotação anterior. Enquanto a sequência continua (uma 4ª queda depois de "3 quedas", ou o preço seguindo abaixo na janela), não dispara de novo. Volta a poder disparar depois de uma cotação que interrompe a sequência: uma alta ou preço igual (quedas seguidas), uma queda ou preço igual (altas seguidas), ou a queda na janela ficando abaixo de `pct`.
+
+**Estado e escala:** as assinaturas de padrão chegam pelo tópico compactado `cep-subscriptions` (chave = id da assinatura; mensagem vazia = remoção), que a API publica e reconcilia com o banco como faz com `desired-assets`. Cada instância lê esse tópico do início ao subir. As cotações chegam por uma assinatura Key_Shared (`cep-worker`) com chave = ativo: todas as cotações de um ativo vão para a mesma instância, em ordem, então dá para rodar várias (`docker compose up -d --scale cep-worker=2`). O histórico de preços fica em memória (até 24 h por ativo); depois de reiniciar, ou se o Pulsar redistribuir os ativos entre instâncias, a contagem recomeça, e uma sequência já alertada pode alertar de novo. Uma cotação entregue duas vezes não entra duas vezes no histórico: ela é avaliada de novo na posição original e gera o mesmo alerta, com o mesmo id.
+
+## Garantia de não duplicar
+
+O Pulsar entrega pelo menos uma vez, então uma cotação pode ser processada de novo. Todo alerta tem `alert_id` = SHA-256 de `<id da assinatura>:<quote_id>`, calculado igual em Python (Function) e em C# (cep-worker). Assim, a mesma cotação gera sempre o mesmo id e quem consome descarta a repetição.
+
+Formato base dos alertas (JSON, snake_case): `alert_id`, `user_id`, `subscription_id`, `asset`, `price`, `quote_id`, `timestamp` (da cotação), `source` (da cotação). `alerts-price` acrescenta `rule`, `target_price` e `previous_price`. `alerts-cep` acrescenta `pattern`, `count`, `pct`, `window_secs`, `prices` (os preços que formaram o padrão) e `drop_pct`.
+
+## Tópicos: retenção e compactação
+
+A API aplica estas políticas (por tópico, via Admin REST) ao subir, sempre com os mesmos valores (idempotente), e tenta de novo, com espera crescente, enquanto o Pulsar não responde. Cada política aplicada aparece no log da API (`Topic raw-opportunities: retention and TTL 4320 min`). Nenhum tópico é apagado por inatividade.
+
+Para mudar um valor, ponha a variável no `.env` (ex.: `PulsarTopics__AlertsRetentionMinutes=1440`); os arquivos Compose repassam todas as `PulsarTopics__*` para a API e, sem elas no `.env`, valem os padrões abaixo.
+
+| Tópico | Política | Configuração (variável de ambiente da API) |
+|---|---|---|
+| `desired-assets`, `cep-subscriptions` | Compactados (chave = id da assinatura; mensagem vazia = remoção), retenção ilimitada | `PulsarTopics__CompactionThresholdBytes` (padrão 102400) |
+| `raw-opportunities` | Retenção e TTL de 3 dias; compactado por ativo (chave = ativo) | `PulsarTopics__RawOpportunitiesRetentionMinutes` (4320), `PulsarTopics__RawOpportunitiesCompactionThresholdBytes` (1048576) |
+| `system-status` | Retenção e TTL de 60 min | `PulsarTopics__SystemStatusRetentionMinutes` (60) |
+| `function-logs` | Retenção e TTL de 60 min | `PulsarTopics__FunctionLogsRetentionMinutes` (60) |
+| `alerts-price`, `alerts-cep` | Retenção de 7 dias | `PulsarTopics__AlertsRetentionMinutes` (10080) |
+
+Por que retenção ilimitada nos compactados: os leitores (ingestor, cep-worker, reconciliação) não são assinaturas duráveis, então sem retenção o broker poderia descartar mensagens antes da compactação. Esses tópicos são pequenos (uma mensagem por mudança de assinatura), e a compactação os mantém com uma mensagem por assinatura ativa.
+
+Por que 3 dias em `raw-opportunities`: o `previous_price` vem da última cotação do ativo guardada no tópico (o ingestor e a API a releem ao subir). Com a brapi, o mercado fica fechado do fim da tarde de sexta à manhã de segunda; com uma retenção menor, a última cotação de sexta sumiria e um cruzamento entre o fechamento e a abertura seguinte se perderia (a primeira cotação de segunda sairia sem `previous_price` e não dispararia alerta). O mesmo vale para um reinício: o preço anterior sobrevive se a última cotação tiver menos de 3 dias.
+
+**Um tópico, duas leituras.** `raw-opportunities` serve ao mesmo tempo de fluxo de cotações e de "último valor por ativo":
+
+- **Fluxo:** as Functions e o cep-worker leem por assinaturas normais e recebem todas as cotações, em ordem. A compactação não muda nada para elas.
+- **Último valor por ativo:** o ingestor (para o `previous_price` e para o simulador continuar do último preço) e a API ("Simular cotação") releem o tópico ao subir com leitura compactada (`ReadCompacted`). O broker compacta sozinho quando o trecho ainda não compactado passa de `PulsarTopics__RawOpportunitiesCompactionThresholdBytes` (verificação a cada minuto) e guarda só a cotação mais recente de cada ativo. A leitura compactada entrega essa cotação por ativo e depois todas as cotações publicadas após a última compactação.
+
+A compactação não muda a retenção: as mensagens originais continuam no tópico por 3 dias, e o Pulsar não entrega pela leitura compactada uma cotação que a retenção já apagou.
+
+Efeito na subida, medido com 3 dias de cotações simuladas (4 ativos, uma cotação a cada 5 s: 207.360 mensagens, cerca de 38 MB): o ingestor levava cerca de 24 s do início do contêiner até terminar de reler o tópico. Depois da compactação automática, leva cerca de 3,5 s e lê 4 mensagens. Na prática, a releitura fica limitada a uma cotação por ativo mais, no máximo, cerca de 1 MiB de cotações recentes.
+
+O TTL também descarta o que um consumidor parado deixou acumulado: em `raw-opportunities`, no máximo 3 dias de cotações; em `system-status` e `function-logs`, que não precisam de histórico, 60 min.
+
+O Postgres é a fonte da verdade: a API publica em `desired-assets` e `cep-subscriptions` depois de gravar. Ao subir e a cada `PulsarTopics__ReconcileIntervalMinutes` (padrão 10), ela compara esses tópicos e as Functions com o banco e corrige as diferenças (por exemplo, uma publicação perdida com o broker fora do ar).
+
+## Testes
+
+```powershell
+dotnet test                        # .NET (xUnit)
+./scripts/test-function.ps1        # Pulsar Function (pytest, num contêiner Python 3.14: não precisa de Python local)
+```
+
+Os testes de integração usam Testcontainers (Postgres e Pulsar), então precisam do Docker rodando.

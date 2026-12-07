@@ -5,6 +5,8 @@ ARG PROJECT
 WORKDIR /repo
 COPY Directory.Build.props ./
 COPY src/ src/
+# Embedded in the API (the code of the price Pulsar Function it deploys)
+COPY pulsar_function/alert_function.py pulsar_function/
 RUN dotnet publish src/${PROJECT}/${PROJECT}.csproj -c Release -o /out
 
 # aspnet image contains the runtime for both web and worker projects

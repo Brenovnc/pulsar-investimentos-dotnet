@@ -9,6 +9,25 @@ x-dotnet-env: &pulsar-env
   Pulsar__ServiceUrl: pulsar://pulsar:6650
   Pulsar__AdminUrl: http://pulsar:8080
 
+# Price source of the ingestor (see README). BRAPI_TOKEN only in .env.
+x-ingestor-env: &ingestor-env
+  PRICE_SOURCE: ${PRICE_SOURCE:-simulated}
+  SIMULATED_INTERVAL_SECONDS: ${SIMULATED_INTERVAL_SECONDS:-5}
+  SIMULATED_SEED: ${SIMULATED_SEED:-}
+  BRAPI_TOKEN: ${BRAPI_TOKEN:-}
+  BRAPI_INTERVAL_SECONDS: ${BRAPI_INTERVAL_SECONDS:-300}
+  BRAPI_MARKET_HOURS_ONLY: ${BRAPI_MARKET_HOURS_ONLY:-true}
+
+# Topic policies of the API (see README). No value here: each one is passed only if set in .env; otherwise the code default applies.
+x-topics-env: &topics-env
+  PulsarTopics__RawOpportunitiesRetentionMinutes:
+  PulsarTopics__RawOpportunitiesCompactionThresholdBytes:
+  PulsarTopics__SystemStatusRetentionMinutes:
+  PulsarTopics__FunctionLogsRetentionMinutes:
+  PulsarTopics__AlertsRetentionMinutes:
+  PulsarTopics__CompactionThresholdBytes:
+  PulsarTopics__ReconcileIntervalMinutes:
+
 x-worker: &worker
   restart: unless-stopped
   environment: *pulsar-env
@@ -74,7 +93,7 @@ services:
       context: .
       args: { PROJECT: Api }
     environment:
-      <<: *pulsar-env
+      <<: [*pulsar-env, *topics-env]
       ConnectionStrings__Default: Host=postgres;Port=5432;Database=${POSTGRES_DB:-pulsar_investimentos};Username=${POSTGRES_USER:-pulsar};Password=${POSTGRES_PASSWORD:-pulsar}
       APPLY_MIGRATIONS: "true"
     depends_on:
@@ -90,6 +109,8 @@ services:
 
   ingestor:
     <<: *worker
+    environment:
+      <<: [*pulsar-env, *ingestor-env]
     build:
       context: .
       args: { PROJECT: Ingestor }
@@ -117,7 +138,7 @@ services:
         condition: service_healthy
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost/"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/"] # in Alpine localhost is ::1, and nginx listens on IPv4
       interval: 10s
       timeout: 3s
       retries: 5

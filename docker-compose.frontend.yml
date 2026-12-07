@@ -11,7 +11,7 @@ services:
       - "${FRONTEND_PORT:-3000}:80"
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost/"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/"] # in Alpine localhost is ::1, and nginx listens on IPv4
       interval: 10s
       timeout: 3s
       retries: 5

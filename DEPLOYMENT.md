@@ -79,6 +79,11 @@ Máquina 1: middleware     Máquina 2: backend     Máquina 3: frontend
 
 Acesse `http://IP_DA_MAQUINA_3:3000`. Os comandos são os mesmos das opções anteriores (`docker compose --env-file .env -f <arquivo> up --build -d`).
 
+## Configuração por máquina
+
+- **Retenção dos tópicos** (`PulsarTopics__*`): quem aplica é a API, então as variáveis vão no `.env` da máquina do **backend** (ou no único `.env`, na opção A). Os padrões já servem; o principal é `raw-opportunities` com 3 dias, para o preço anterior sobreviver ao fim de semana com a brapi (detalhes no README).
+- **`API_URL`** (frontend): só esquema, host e porta, sem `/` no fim (`http://IP_DA_MAQUINA_DO_BACKEND:8000`); pode ser IP ou nome. O nginx resolve o nome a cada requisição (cache de 10 s), então recriar ou mover a API não exige reiniciar o frontend.
+
 ## Por que o `advertisedAddress` importa
 
 O cliente conecta em `PULSAR_URL`, mas o broker responde com o endereço que ele **anuncia**. Se anunciar `localhost` ou o nome interno do contêiner, outra máquina não consegue conectar. Por isso `PULSAR_ADVERTISED_ADDRESS` é obrigatório no compose do middleware. A imagem do Pulsar só lê essa variável através do `apply-config-from-env.py`, que o compose executa antes de iniciar o standalone (variáveis `PULSAR_PREFIX_*` são gravadas no `standalone.conf`).
@@ -86,12 +91,29 @@ O cliente conecta em `PULSAR_URL`, mas o broker responde com o endereço que ele
 ## Verificação rápida
 
 1. `docker compose ps` (ou `-f <arquivo> ps`): todos os serviços `healthy`.
-2. Os logs de `ingestor`, `cep-worker` e `notifier` mostram `connected to Pulsar`.
+2. Os logs de `ingestor`, `cep-worker` e `notifier` mostram `connected to Pulsar`; o do ingestor também mostra `Desired assets rebuilt` e, com assinaturas criadas, `Quote published`.
 3. Abra o frontend: a página provisória mostra "API: online".
-4. Cadastro e assinaturas pela API: veja o relatório da fase / README.
+4. Teste de ponta a ponta pelo nginx (o mesmo caminho do navegador), com a pilha no ar:
+
+   ```powershell
+   ./scripts/e2e.ps1                                   # uma máquina
+   ./scripts/e2e.ps1 -BaseUrl http://IP_DA_MAQUINA_DO_FRONTEND:3000
+   ```
+
+   O roteiro cadastra um usuário novo, cria uma assinatura de preço (`vale3.sa`, normalizado para VALE3, regra `gte` 70) e uma de padrão para VALE3. Depois simula 65, 75 e 76: só o 75 cruza o alvo e gera alerta. Por fim, confere o limite por usuário. Cada linha diz o resultado esperado. Acompanhe em paralelo com `docker compose logs -f ingestor cep-worker`: aparecem `Started polling VALE3`, as linhas `Quote published` e, quando o simulador faz 3 quedas seguidas, `CEP alert ... consecutive_drops`. Se o PowerShell bloquear o script, rode `powershell -ExecutionPolicy Bypass -File scripts/e2e.ps1`.
+5. Veja os alertas de preço (um por assinatura que cruzou; Ctrl+C para sair) e os logs das Functions:
+
+   ```powershell
+   docker compose exec pulsar bin/pulsar-client consume -s inspect -m NonDurable -p Earliest -n 0 persistent://public/default/alerts-price
+   docker compose exec pulsar bin/pulsar-client consume -s inspect -m NonDurable -p Earliest -n 0 persistent://public/default/function-logs
+   docker compose exec pulsar curl -s localhost:8080/admin/v3/functions/public/default   # Functions implantadas
+   ```
+
+   Na opção de várias máquinas, rode esses comandos na máquina do middleware, com `-f docker-compose.middleware.yml`.
 
 ## Problemas comuns
 
 - **Worker `unhealthy` ou sem conectar:** `PULSAR_URL` errado, porta 6650 bloqueada, ou `PULSAR_ADVERTISED_ADDRESS` apontando para `localhost`.
 - **`set PULSAR_URL in .env`:** o compose do backend exige as variáveis; confira se passou `--env-file .env`.
 - **Frontend mostra API indisponível:** confira `API_URL` e se a porta 8000 da máquina do backend está acessível a partir da máquina do frontend.
+- **Assinatura de preço sem alerta:** confira se a Function está rodando (`.../functions/public/default/price-<id>/status`, campo `numRunning`) e procure `Price Functions` ou `Could not deploy` no log da API. Uma Function recém-criada leva alguns segundos para começar a ler cotações.

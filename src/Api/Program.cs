@@ -1,12 +1,46 @@
+using System.Security.Claims;
 using System.Threading.RateLimiting;
 using Api.Auth;
 using Api.Data;
+using Api.Pulsar;
+using Api.Quotes;
 using Api.Subscriptions;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Http.Resilience;
+using Polly;
+using Shared.Pulsar;
 
 var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddPulsarClient(builder.Configuration);
+builder.Services.AddQuotePublishing();
+builder.Services.Configure<TopicSettings>(builder.Configuration.GetSection(TopicSettings.Section));
+builder.Services.AddHttpClient<PulsarAdminClient>(http =>
+    {
+        http.BaseAddress = new Uri(builder.Configuration.GetSection(PulsarOptions.Section).Get<PulsarOptions>()?.AdminUrl
+                                   ?? new PulsarOptions().AdminUrl);
+        http.Timeout = TimeSpan.FromMinutes(3); // above all attempts together; each one has its own timeout below
+    })
+    // Transient errors (network, 5xx, 408, 429, timeout) are retried with growing, jittered delays (~1 s, 2 s, 4 s, 8 s).
+    // Creating a Function is safe to repeat: "already exists" counts as success.
+    .AddResilienceHandler("pulsar-admin", pipeline => pipeline
+        .AddRetry(new HttpRetryStrategyOptions
+        {
+            MaxRetryAttempts = 4,
+            Delay = TimeSpan.FromSeconds(1),
+            BackoffType = DelayBackoffType.Exponential,
+            UseJitter = true,
+        })
+        .AddTimeout(TimeSpan.FromSeconds(30)));
+builder.Services.AddTransient<IPriceFunctions, PulsarPriceFunctions>();
+builder.Services.AddSingleton<PriceFunctionsReconciler>();
+builder.Services.AddSingleton<IDesiredAssetsPublisher, PulsarDesiredAssetsPublisher>();
+builder.Services.AddSingleton<DesiredAssetsReconciler>();
+builder.Services.AddSingleton<ICepSubscriptionsPublisher, PulsarCepSubscriptionsPublisher>();
+builder.Services.AddSingleton<CepSubscriptionsReconciler>();
+builder.Services.AddHostedService<PulsarStartup>();
 
 builder.Services.AddDbContext<AppDbContext>(o =>
     o.UseNpgsql(builder.Configuration.GetConnectionString("Default")));
@@ -53,6 +87,8 @@ builder.Services.AddAntiforgery(o =>
 
 // Attempt limit for login and sign-up, per client IP (account lockout above covers per-user guessing).
 var authPermitLimit = builder.Configuration.GetValue("RateLimit:AuthPermitLimit", 10);
+// "Simular cotação" sends per user and minute.
+var simulatePermitLimit = builder.Configuration.GetValue("RateLimit:SimulateQuotePermitLimit", 6);
 builder.Services.AddRateLimiter(o =>
 {
     o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -60,6 +96,10 @@ builder.Services.AddRateLimiter(o =>
         RateLimitPartition.GetFixedWindowLimiter(
             ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
             _ => new FixedWindowRateLimiterOptions { PermitLimit = authPermitLimit, Window = TimeSpan.FromMinutes(1) }));
+    o.AddPolicy(QuoteEndpoints.SimulateRateLimitPolicy, ctx =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            ctx.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "anonymous",
+            _ => new FixedWindowRateLimiterOptions { PermitLimit = simulatePermitLimit, Window = TimeSpan.FromMinutes(1) }));
 });
 
 builder.Services.AddHealthChecks().AddCheck<DatabaseHealthCheck>("postgres");
@@ -78,14 +118,15 @@ if (app.Configuration.GetValue<bool>("APPLY_MIGRATIONS"))
     await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.MigrateAsync();
 }
 
-app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseRateLimiter(); // after authentication: the simulate-quote limit is per user
 app.UseCsrfValidation();
 
 app.MapHealthChecks("/health");
 app.MapAuthEndpoints();
 app.MapSubscriptionEndpoints();
+app.MapQuoteEndpoints();
 
 app.Run();
 

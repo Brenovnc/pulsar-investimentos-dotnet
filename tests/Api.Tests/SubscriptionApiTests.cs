@@ -86,6 +86,57 @@ public class SubscriptionApiTests(PostgresFixture pg)
     }
 
     [Fact]
+    public async Task Price_subscription_lifecycle_deploys_its_function_and_is_published_to_desired_assets()
+    {
+        var client = await NewUserAsync();
+
+        var created = await client.PostAsync("/api/subscriptions/price", new { asset = "petr4.sa", rule = "gte", targetPrice = 40 });
+        var id = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        var function = $"price-{id:N}";
+        Assert.Equal(["PETR4"], pg.Factory.DesiredAssets.For(id));
+        Assert.Equal(["+" + function], pg.Factory.Functions.For(function));
+
+        await client.DeleteAsync($"/api/subscriptions/price/{id}");
+        Assert.Equal(["PETR4", null], pg.Factory.DesiredAssets.For(id)); // null = tombstone
+        Assert.Equal(["+" + function, "-" + function], pg.Factory.Functions.For(function));
+    }
+
+    [Fact]
+    public async Task Pattern_subscription_lifecycle_is_published_to_cep_subscriptions_and_desired_assets()
+    {
+        var client = await NewUserAsync();
+
+        var created = await client.PostAsync("/api/subscriptions/pattern", new { asset = "MGLU3", pattern = "consecutive_rises", count = 3 });
+        var id = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        Assert.Equal(["MGLU3"], pg.Factory.DesiredAssets.For(id));
+        var published = Assert.Single(pg.Factory.CepSubscriptions.For(id));
+        Assert.Equal(("MGLU3", "consecutive_rises", 3), (published!.Asset, published.Pattern, published.Count));
+
+        await client.DeleteAsync($"/api/subscriptions/pattern/{id}");
+        Assert.Equal(["MGLU3", null], pg.Factory.DesiredAssets.For(id));
+        Assert.Null(pg.Factory.CepSubscriptions.For(id)[^1]); // tombstone
+    }
+
+    [Fact]
+    public async Task Rejected_or_foreign_changes_publish_nothing()
+    {
+        var alice = await NewUserAsync();
+        var bob = await NewUserAsync();
+        var created = await alice.PostAsync("/api/subscriptions/price", new { asset = "VALE3", rule = "gte", targetPrice = 40 });
+        var id = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        // Tests of this collection run one at a time, so the count is stable.
+        var before = pg.Factory.DesiredAssets.Messages.Count;
+        var functionCallsBefore = pg.Factory.Functions.Calls.Count;
+
+        await alice.PostAsync("/api/subscriptions/price", new { asset = "X", rule = "gte", targetPrice = 40 });
+        await bob.DeleteAsync($"/api/subscriptions/price/{id}");
+
+        Assert.Equal(before, pg.Factory.DesiredAssets.Messages.Count);
+        Assert.Equal(functionCallsBefore, pg.Factory.Functions.Calls.Count);
+        Assert.Equal(["VALE3"], pg.Factory.DesiredAssets.For(id));
+    }
+
+    [Fact]
     public async Task Users_cannot_see_or_delete_each_others_subscriptions()
     {
         var alice = await NewUserAsync();

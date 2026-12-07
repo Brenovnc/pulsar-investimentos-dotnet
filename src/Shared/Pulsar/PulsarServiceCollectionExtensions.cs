@@ -3,6 +3,8 @@ using DotPulsar.Abstractions;
 using DotPulsar.Extensions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Shared.Quotes;
 
 namespace Shared.Pulsar;
 
@@ -22,6 +24,16 @@ public static class PulsarServiceCollectionExtensions
                 .Build();
         });
 
+        return services;
+    }
+
+    /// <summary>Registers <see cref="IQuotePublisher"/> and the last-quote tracking it needs for previous prices.</summary>
+    public static IServiceCollection AddQuotePublishing(this IServiceCollection services)
+    {
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<LastQuoteTracker>();
+        services.AddHostedService<LastQuoteFollower>();
+        services.AddSingleton<IQuotePublisher, PulsarQuotePublisher>();
         return services;
     }
 

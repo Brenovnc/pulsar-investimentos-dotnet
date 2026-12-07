@@ -1,11 +1,16 @@
 using System.Security.Claims;
 using Api.Data;
+using Api.Pulsar;
 using Microsoft.EntityFrameworkCore;
 
 namespace Api.Subscriptions;
 
 public static class SubscriptionEndpoints
 {
+    private static readonly TimeSpan PublishTimeout = TimeSpan.FromSeconds(5);
+    // Registering a Function uploads its code and waits for the functions worker: slower than a publish.
+    private static readonly TimeSpan DeployTimeout = TimeSpan.FromSeconds(30);
+
     public static void MapSubscriptionEndpoints(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api/subscriptions").RequireAuthorization();
@@ -18,7 +23,9 @@ public static class SubscriptionEndpoints
                 .Select(s => ToResponse(s))
                 .ToListAsync(ct));
 
-        group.MapPost("/price", async (CreatePriceSubscriptionRequest req, ClaimsPrincipal user, AppDbContext db, CancellationToken ct) =>
+        // A rule already satisfied at creation does not fire: the Function only reacts to crossings.
+        group.MapPost("/price", async (CreatePriceSubscriptionRequest req, ClaimsPrincipal user, AppDbContext db,
+            IDesiredAssetsPublisher desiredAssets, IPriceFunctions functions, ILoggerFactory loggers, CancellationToken ct) =>
         {
             var errors = SubscriptionValidator.Validate(req);
             if (errors.Count > 0) return Results.ValidationProblem(errors);
@@ -32,20 +39,32 @@ public static class SubscriptionEndpoints
                 Asset = SubscriptionValidator.NormalizeAsset(req.Asset),
                 Rule = rule,
                 TargetPrice = req.TargetPrice!.Value,
-                FunctionName = $"price-{id:N}",
+                FunctionName = PriceFunction.NameFor(id),
                 CreatedAt = DateTimeOffset.UtcNow,
             };
             db.PriceSubscriptions.Add(sub);
             await db.SaveChangesAsync(ct);
+
+            var log = Logger(loggers);
+            await TryBrokerAsync(t => functions.DeployAsync(sub, t), DeployTimeout, "deploy the Function", id, log, ct);
+            await TryBrokerAsync(t => desiredAssets.PublishAsync(id.ToString(), sub.Asset, t), PublishTimeout, "publish to desired-assets", id, log, ct);
             return Results.Created($"/api/subscriptions/price/{id}", ToResponse(sub));
         });
 
-        group.MapDelete("/price/{id:guid}", async (Guid id, ClaimsPrincipal user, AppDbContext db, CancellationToken ct) =>
+        group.MapDelete("/price/{id:guid}", async (Guid id, ClaimsPrincipal user, AppDbContext db,
+            IDesiredAssetsPublisher desiredAssets, IPriceFunctions functions, ILoggerFactory loggers, CancellationToken ct) =>
         {
-            var deleted = await db.PriceSubscriptions
+            var functionName = await db.PriceSubscriptions
                 .Where(s => s.Id == id && s.UserId == UserId(user))
-                .ExecuteDeleteAsync(ct);
-            return deleted == 0 ? Results.NotFound() : Results.NoContent();
+                .Select(s => s.FunctionName)
+                .FirstOrDefaultAsync(ct);
+            if (functionName is null) return Results.NotFound();
+            if (await db.PriceSubscriptions.Where(s => s.Id == id).ExecuteDeleteAsync(ct) == 0) return Results.NotFound();
+
+            var log = Logger(loggers);
+            await TryBrokerAsync(t => functions.RemoveAsync(functionName, t), DeployTimeout, "delete the Function", id, log, ct);
+            await TryBrokerAsync(t => desiredAssets.RemoveAsync(id.ToString(), t), PublishTimeout, "remove from desired-assets", id, log, ct);
+            return Results.NoContent();
         });
 
         group.MapGet("/pattern", async (ClaimsPrincipal user, AppDbContext db, CancellationToken ct) =>
@@ -55,7 +74,8 @@ public static class SubscriptionEndpoints
                 .Select(s => ToResponse(s))
                 .ToListAsync(ct));
 
-        group.MapPost("/pattern", async (CreatePatternSubscriptionRequest req, ClaimsPrincipal user, AppDbContext db, CancellationToken ct) =>
+        group.MapPost("/pattern", async (CreatePatternSubscriptionRequest req, ClaimsPrincipal user, AppDbContext db,
+            IDesiredAssetsPublisher desiredAssets, ICepSubscriptionsPublisher cepSubscriptions, ILoggerFactory loggers, CancellationToken ct) =>
         {
             var errors = SubscriptionValidator.Validate(req);
             if (errors.Count > 0) return Results.ValidationProblem(errors);
@@ -73,17 +93,48 @@ public static class SubscriptionEndpoints
             };
             db.PatternSubscriptions.Add(sub);
             await db.SaveChangesAsync(ct);
+
+            var log = Logger(loggers);
+            await TryBrokerAsync(t => cepSubscriptions.PublishAsync(CepSubscriptionMessages.From(sub), t), PublishTimeout, "publish to cep-subscriptions", sub.Id, log, ct);
+            await TryBrokerAsync(t => desiredAssets.PublishAsync(sub.Id.ToString(), sub.Asset, t), PublishTimeout, "publish to desired-assets", sub.Id, log, ct);
             return Results.Created($"/api/subscriptions/pattern/{sub.Id}", ToResponse(sub));
         });
 
-        group.MapDelete("/pattern/{id:guid}", async (Guid id, ClaimsPrincipal user, AppDbContext db, CancellationToken ct) =>
+        group.MapDelete("/pattern/{id:guid}", async (Guid id, ClaimsPrincipal user, AppDbContext db,
+            IDesiredAssetsPublisher desiredAssets, ICepSubscriptionsPublisher cepSubscriptions, ILoggerFactory loggers, CancellationToken ct) =>
         {
             var deleted = await db.PatternSubscriptions
                 .Where(s => s.Id == id && s.UserId == UserId(user))
                 .ExecuteDeleteAsync(ct);
-            return deleted == 0 ? Results.NotFound() : Results.NoContent();
+            if (deleted == 0) return Results.NotFound();
+
+            var log = Logger(loggers);
+            await TryBrokerAsync(t => cepSubscriptions.RemoveAsync(id.ToString(), t), PublishTimeout, "remove from cep-subscriptions", id, log, ct);
+            await TryBrokerAsync(t => desiredAssets.RemoveAsync(id.ToString(), t), PublishTimeout, "remove from desired-assets", id, log, ct);
+            return Results.NoContent();
         });
     }
+
+    /// <summary>
+    /// Runs a broker step after the commit. Postgres is the source of truth: if the broker is unreachable the change
+    /// is kept and the reconciliation (<see cref="PulsarStartup"/>) applies it later.
+    /// </summary>
+    private static async Task TryBrokerAsync(Func<CancellationToken, Task> step, TimeSpan timeout, string what,
+        Guid subscriptionId, ILogger log, CancellationToken ct)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(timeout);
+        try
+        {
+            await step(cts.Token);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            log.LogWarning(ex, "Could not {What} for subscription {SubscriptionId}; the reconciliation will retry", what, subscriptionId);
+        }
+    }
+
+    private static ILogger Logger(ILoggerFactory loggers) => loggers.CreateLogger(typeof(SubscriptionEndpoints));
 
     private static string UserId(ClaimsPrincipal user) => user.FindFirstValue(ClaimTypes.NameIdentifier)!;
 

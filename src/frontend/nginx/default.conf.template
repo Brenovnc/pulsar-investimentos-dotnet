@@ -1,15 +1,23 @@
-# Rendered by the nginx image at startup (envsubst). API_URL, e.g. http://api:8080
+# Rendered by the nginx image at startup (envsubst). API_URL: scheme, host and port only, no trailing slash
+# (e.g. http://api:8080 or http://192.168.0.20:8000), so nginx forwards the original request URI.
 server {
     listen 80;
     root /usr/share/nginx/html;
     index index.html;
+
+    # proxy_pass with a variable makes nginx resolve the API host on each request (cached for `valid`) instead of
+    # once at startup, so recreating only the API (new container IP) does not leave the frontend answering 502.
+    # 127.0.0.11 is Docker's embedded DNS; it also forwards external names. An IP in API_URL needs no lookup.
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    resolver_timeout 5s;
+    set $api_upstream ${API_URL};
 
     location / {
         try_files $uri $uri/ /index.html;
     }
 
     location /api/ {
-        proxy_pass ${API_URL};
+        proxy_pass $api_upstream;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
@@ -17,7 +25,7 @@ server {
 
     # SignalR: WebSocket upgrade and long-lived connections
     location /hubs/ {
-        proxy_pass ${API_URL};
+        proxy_pass $api_upstream;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";

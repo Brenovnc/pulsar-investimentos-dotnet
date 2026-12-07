@@ -11,6 +11,13 @@
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.*" />
+    <PackageReference Include="Microsoft.Extensions.Resilience" Version="10.*" />
+    <PackageReference Include="Microsoft.Extensions.Http.Resilience" Version="10.*" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The price Pulsar Function's code, uploaded by the API when it deploys a Function (see Pulsar/PriceFunctions.cs). -->
+    <EmbeddedResource Include="..\..\pulsar_function\alert_function.py" LogicalName="alert_function.py" />
   </ItemGroup>
 
   <PropertyGroup>
