@@ -1,0 +1,7 @@
+_original/
+.env
+CLAUDE.md
+bin/
+obj/
+.vs/
+*.user

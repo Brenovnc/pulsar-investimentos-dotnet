@@ -1,0 +1,7 @@
+_original
+.git
+.env
+**/bin
+**/obj
+**/node_modules
+tests

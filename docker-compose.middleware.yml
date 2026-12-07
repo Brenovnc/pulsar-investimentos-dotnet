@@ -1,0 +1,30 @@
+# Machine "middleware": Apache Pulsar.
+#   docker compose --env-file .env -f docker-compose.middleware.yml up -d
+# PULSAR_ADVERTISED_ADDRESS must be the IP/DNS other machines use to reach this one (never localhost).
+name: pulsar-middleware
+
+services:
+  pulsar:
+    image: apachepulsar/pulsar:4.0.14
+    command: >
+      bash -c "bin/apply-config-from-env.py conf/standalone.conf &&
+      exec bin/pulsar standalone"
+    environment:
+      PULSAR_PREFIX_advertisedAddress: ${PULSAR_ADVERTISED_ADDRESS:?set PULSAR_ADVERTISED_ADDRESS in .env}
+      PULSAR_PREFIX_webServiceAdvertisedAddress: ${PULSAR_WEB_ADVERTISED_ADDRESS:-${PULSAR_ADVERTISED_ADDRESS}}
+      PULSAR_MEM: "-Xms512m -Xmx768m -XX:MaxDirectMemorySize=512m"
+    ports:
+      - "6650:6650" # broker
+      - "8080:8080" # admin REST API
+    volumes:
+      - pulsar-data:/pulsar/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/admin/v2/brokers/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 40s
+
+volumes:
+  pulsar-data:

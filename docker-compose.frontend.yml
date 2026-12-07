@@ -1,0 +1,17 @@
+# Machine "frontend": nginx serving the app and proxying /api and /hubs to the API.
+#   docker compose --env-file .env -f docker-compose.frontend.yml up --build -d
+name: pulsar-frontend
+
+services:
+  frontend:
+    build: ./src/frontend
+    environment:
+      API_URL: ${API_URL:?set API_URL in .env, e.g. http://IP_OF_BACKEND:8000}
+    ports:
+      - "${FRONTEND_PORT:-3000}:80"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost/"]
+      interval: 10s
+      timeout: 3s
+      retries: 5

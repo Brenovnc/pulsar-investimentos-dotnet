@@ -1,0 +1,127 @@
+# Everything on one machine:  docker compose up --build   ->  http://localhost:3000
+# Only the frontend (3000) and the Mailpit inbox (8025) are published; Pulsar, Postgres and the API stay on the internal network.
+# To debug from the host, add a `ports:` entry to the service: Postgres "5432:5432", API "8000:8080".
+# For Pulsar ("6650:6650", "8080:8080") the host reaches the broker, but the broker advertises the name `pulsar`;
+# set PULSAR_ADVERTISED_ADDRESS=localhost in .env only while debugging from the host (containers then cannot use it).
+name: pulsar-investimentos
+
+x-dotnet-env: &pulsar-env
+  Pulsar__ServiceUrl: pulsar://pulsar:6650
+  Pulsar__AdminUrl: http://pulsar:8080
+
+x-worker: &worker
+  restart: unless-stopped
+  environment: *pulsar-env
+  depends_on:
+    pulsar:
+      condition: service_healthy
+  healthcheck:
+    test: ["CMD", "test", "-f", "/tmp/healthy"] # written by the worker while connected to Pulsar
+    interval: 10s
+    timeout: 3s
+    retries: 6
+    start_period: 20s
+
+services:
+  pulsar:
+    image: apachepulsar/pulsar:4.0.14
+    # apply-config-from-env.py writes PULSAR_PREFIX_* variables into standalone.conf (this is what makes advertisedAddress apply)
+    command: >
+      bash -c "bin/apply-config-from-env.py conf/standalone.conf &&
+      exec bin/pulsar standalone"
+    environment:
+      PULSAR_PREFIX_advertisedAddress: ${PULSAR_ADVERTISED_ADDRESS:-pulsar}
+      PULSAR_PREFIX_webServiceAdvertisedAddress: ${PULSAR_WEB_ADVERTISED_ADDRESS:-${PULSAR_ADVERTISED_ADDRESS:-pulsar}}
+      PULSAR_MEM: "-Xms512m -Xmx768m -XX:MaxDirectMemorySize=512m"
+    volumes:
+      - pulsar-data:/pulsar/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/admin/v2/brokers/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 40s
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pulsar}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pulsar}
+      POSTGRES_DB: ${POSTGRES_DB:-pulsar_investimentos}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit:v1.21
+    ports:
+      - "8025:8025" # inbox: http://localhost:8025 (SMTP stays internal on 1025)
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      args: { PROJECT: Api }
+    environment:
+      <<: *pulsar-env
+      ConnectionStrings__Default: Host=postgres;Port=5432;Database=${POSTGRES_DB:-pulsar_investimentos};Username=${POSTGRES_USER:-pulsar};Password=${POSTGRES_PASSWORD:-pulsar}
+      APPLY_MIGRATIONS: "true"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+
+  ingestor:
+    <<: *worker
+    build:
+      context: .
+      args: { PROJECT: Ingestor }
+
+  cep-worker:
+    <<: *worker
+    build:
+      context: .
+      args: { PROJECT: CepWorker }
+
+  notifier:
+    <<: *worker
+    build:
+      context: .
+      args: { PROJECT: Notifier }
+
+  frontend:
+    build: ./src/frontend
+    environment:
+      API_URL: http://api:8080
+    ports:
+      - "${FRONTEND_PORT:-3000}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost/"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  pulsar-data:
+  postgres-data:

@@ -1,0 +1,86 @@
+# Machine "backend": Postgres, Mailpit, API and workers. Pulsar is elsewhere (PULSAR_URL / PULSAR_ADMIN_URL).
+#   docker compose --env-file .env -f docker-compose.backend.yml up --build -d
+name: pulsar-backend
+
+x-pulsar-env: &pulsar-env
+  Pulsar__ServiceUrl: ${PULSAR_URL:?set PULSAR_URL in .env}
+  Pulsar__AdminUrl: ${PULSAR_ADMIN_URL:?set PULSAR_ADMIN_URL in .env}
+
+x-worker: &worker
+  restart: unless-stopped
+  environment: *pulsar-env
+  healthcheck:
+    test: ["CMD", "test", "-f", "/tmp/healthy"]
+    interval: 10s
+    timeout: 3s
+    retries: 6
+    start_period: 20s
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pulsar}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pulsar}
+      POSTGRES_DB: ${POSTGRES_DB:-pulsar_investimentos}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit:v1.21
+    ports:
+      - "8025:8025"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      args: { PROJECT: Api }
+    environment:
+      <<: *pulsar-env
+      ConnectionStrings__Default: Host=postgres;Port=5432;Database=${POSTGRES_DB:-pulsar_investimentos};Username=${POSTGRES_USER:-pulsar};Password=${POSTGRES_PASSWORD:-pulsar}
+      APPLY_MIGRATIONS: "true"
+    ports:
+      - "${API_PORT:-8000}:8080" # the frontend machine's nginx proxies to this
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+
+  ingestor:
+    <<: *worker
+    build:
+      context: .
+      args: { PROJECT: Ingestor }
+
+  cep-worker:
+    <<: *worker
+    build:
+      context: .
+      args: { PROJECT: CepWorker }
+
+  notifier:
+    <<: *worker
+    build:
+      context: .
+      args: { PROJECT: Notifier }
+
+volumes:
+  postgres-data:
