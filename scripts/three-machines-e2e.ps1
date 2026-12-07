@@ -59,6 +59,7 @@ FRONTEND_PORT=$FrontendPort
 MAILPIT_PORT=$MailPort
 APP_URL=http://localhost:$FrontendPort
 SEED_DEMO=true
+ENABLE_QUOTE_SIMULATION=true
 SIMULATED_INTERVAL_SECONDS=2
 "@ | Set-Content -Path $envFile -Encoding ascii
 

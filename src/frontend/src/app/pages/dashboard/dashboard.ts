@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { AlertsService } from '../../core/alerts.service';
+import { ConfigService } from '../../core/config.service';
 import { SubscriptionsService } from '../../core/subscriptions.service';
 import { AlertItem } from '../../shared/alert-item';
 import { Icon } from '../../shared/icon';
@@ -19,7 +20,7 @@ import { PriceCard } from './price-card';
           <p class="mt-1 text-ink-2">Preços ao vivo dos ativos que você monitora e os alertas que eles geraram.</p>
         </div>
         <div class="flex flex-wrap gap-2">
-          @if (subs.assets().length) {
+          @if (config.quoteSimulation() && subs.assets().length) {
             <a routerLink="/simular" class="btn-secondary"><app-icon name="flask" [size]="16" />Simular cotação</a>
           }
           <a routerLink="/assinaturas/nova" class="btn-primary"><app-icon name="plus" [size]="16" />Nova assinatura</a>
@@ -49,8 +50,10 @@ import { PriceCard } from './price-card';
                   <span><strong>Alvo de preço:</strong> por exemplo, PETR4 subir até R$ 40.</span></li>
                 <li class="flex gap-3"><span class="flex size-6 shrink-0 items-center justify-center rounded-full bg-night text-xs font-bold text-signal">2</span>
                   <span><strong>Padrão:</strong> por exemplo, VALE3 com 3 quedas seguidas.</span></li>
-                <li class="flex gap-3"><span class="flex size-6 shrink-0 items-center justify-center rounded-full bg-night text-xs font-bold text-signal">3</span>
-                  <span><strong>Simule uma cotação</strong> para ver o alerta chegar sem esperar o mercado.</span></li>
+                @if (config.quoteSimulation()) {
+                  <li class="flex gap-3"><span class="flex size-6 shrink-0 items-center justify-center rounded-full bg-night text-xs font-bold text-signal">3</span>
+                    <span><strong>Simule uma cotação</strong> para ver o alerta chegar sem esperar o mercado.</span></li>
+                }
               </ol>
               <div class="mt-8 flex flex-wrap gap-3">
                 <a routerLink="/assinaturas/nova" class="btn-primary">Criar alvo de preço</a>
@@ -71,8 +74,11 @@ import { PriceCard } from './price-card';
         <div class="page-columns mt-8">
           <section aria-labelledby="subs-title">
             <h2 id="subs-title" class="eyebrow">
-              Suas assinaturas · {{ subs.price().length }} {{ subs.price().length === 1 ? 'alvo de preço' : 'alvos de preço' }},
-              {{ subs.pattern().length }} {{ subs.pattern().length === 1 ? 'padrão' : 'padrões' }}
+              Suas assinaturas ·
+              @if (subs.priceUsage(); as u) { {{ u.used }} de {{ u.limit }} {{ u.limit === 1 ? 'alvo de preço' : 'alvos de preço' }}, }
+              @else { {{ subs.price().length }} {{ subs.price().length === 1 ? 'alvo de preço' : 'alvos de preço' }}, }
+              @if (subs.patternUsage(); as u) { {{ u.used }} de {{ u.limit }} {{ u.limit === 1 ? 'padrão' : 'padrões' }} }
+              @else { {{ subs.pattern().length }} {{ subs.pattern().length === 1 ? 'padrão' : 'padrões' }} }
             </h2>
             <ul class="mt-3 grid gap-4 md:grid-cols-2">
               @for (s of subs.price(); track s.id) { <li><app-price-card class="block h-full" [sub]="s" /></li> }
@@ -130,5 +136,6 @@ import { PriceCard } from './price-card';
 })
 export class Dashboard {
   protected readonly subs = inject(SubscriptionsService);
+  protected readonly config = inject(ConfigService);
   protected readonly alerts = inject(AlertsService);
 }

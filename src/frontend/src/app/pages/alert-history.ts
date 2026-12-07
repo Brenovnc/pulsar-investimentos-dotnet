@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, injec
 import { Router, RouterLink } from '@angular/router';
 import { AlertsService } from '../core/alerts.service';
 import { errorMessage } from '../core/api-errors';
+import { ConfigService } from '../core/config.service';
 import { PATTERN_INFO, describeRule } from '../core/format';
 import { MarketService } from '../core/market.service';
 import { Alert } from '../core/models';
@@ -47,9 +48,11 @@ const PAGE_SIZE = 20;
         } @else if (!items().length) {
           <div class="p-10 text-center">
             <p class="font-semibold">Nenhum alerta {{ filterLabel() ? 'desta assinatura ' : '' }}ainda</p>
-            <p class="mt-1 text-sm text-ink-3">
-              Quer ver um agora? <a routerLink="/simular" class="link">Simule uma cotação</a> que cruze um dos seus alvos.
-            </p>
+            @if (config.quoteSimulation()) {
+              <p class="mt-1 text-sm text-ink-3">
+                Quer ver um agora? <a routerLink="/simular" class="link">Simule uma cotação</a> que cruze um dos seus alvos.
+              </p>
+            }
           </div>
         } @else {
           <ul class="divide-y divide-line" [class.opacity-60]="loading()">
@@ -73,6 +76,7 @@ const PAGE_SIZE = 20;
   `,
 })
 export class AlertHistory {
+  protected readonly config = inject(ConfigService);
   private readonly alerts = inject(AlertsService);
   private readonly subs = inject(SubscriptionsService);
   private readonly router = inject(Router);

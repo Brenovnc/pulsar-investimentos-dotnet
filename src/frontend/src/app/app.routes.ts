@@ -1,5 +1,5 @@
 import { Routes } from '@angular/router';
-import { authGuard, guestGuard } from './core/session';
+import { authGuard, guestGuard, simulationGuard } from './core/session';
 
 export const routes: Routes = [
   {
@@ -33,6 +33,7 @@ export const routes: Routes = [
       },
       {
         path: 'simular',
+        canActivate: [simulationGuard],
         loadComponent: () => import('./pages/simulate').then((m) => m.Simulate),
         title: 'Simular cotação · Pulsar Investimentos',
       },

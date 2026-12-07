@@ -3,6 +3,7 @@ import { inject } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
 import { catchError, throwError } from 'rxjs';
 import { AuthService } from './auth.service';
+import { ConfigService } from './config.service';
 
 /**
  * A 401 on a signed-in call may mean the session is gone: AuthService confirms it with /api/auth/me, and the shell
@@ -23,7 +24,17 @@ export const authGuard: CanActivateFn = async () => {
   const auth = inject(AuthService);
   const router = inject(Router);
   await auth.init();
-  return auth.user() ? true : router.createUrlTree(['/entrar']);
+  if (!auth.user()) return router.createUrlTree(['/entrar']);
+  await inject(ConfigService).init(); // the shell and the pages already know what to show
+  return true;
+};
+
+/** The simulation page exists only when the API allows it (ENABLE_QUOTE_SIMULATION). */
+export const simulationGuard: CanActivateFn = async () => {
+  const config = inject(ConfigService);
+  const router = inject(Router);
+  await config.init();
+  return config.quoteSimulation() ? true : router.createUrlTree(['/']);
 };
 
 export const guestGuard: CanActivateFn = async () => {

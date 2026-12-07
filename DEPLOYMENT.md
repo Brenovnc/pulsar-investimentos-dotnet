@@ -85,6 +85,19 @@ Acesse `http://IP_DA_MAQUINA_3:3000`. Os comandos são os mesmos das opções an
 - **E-mail** (`SMTP_*`, `APP_URL`): vai no `.env` do **backend** (a API envia a confirmação; o notifier, os alertas). Sem `SMTP_*`, os e-mails ficam no Mailpit do backend (`http://IP_DA_MAQUINA_DO_BACKEND:8025`). `APP_URL` precisa ser o endereço da interface como o navegador a vê (`http://IP_DA_MAQUINA_DO_FRONTEND:3000`); com `localhost`, os links dos e-mails só funcionam na própria máquina.
 - **`API_URL`** (frontend): só esquema, host e porta, sem `/` no fim (`http://IP_DA_MAQUINA_DO_BACKEND:8000`); pode ser IP ou nome. O nginx resolve o nome a cada requisição (cache de 10 s), então recriar ou mover a API não exige reiniciar o frontend.
 
+## Quem pode informar o IP do cliente
+
+A API limita as tentativas de login e de cadastro por IP. Atrás do nginx, o IP do cliente chega no cabeçalho `X-Forwarded-For`, e a API **só acredita nele quando a conexão vem de um proxy configurado**. De qualquer outro remetente o cabeçalho é ignorado; senão, com a porta 8000 exposta na rede (opções B e C), qualquer máquina poderia forjá-lo e escapar do limite.
+
+| Variável (backend) | Padrão | O que é |
+|---|---|---|
+| `TRUSTED_PROXY_NETWORKS` | `172.16.0.0/12` | Redes (CIDR, separadas por vírgula) de onde o cabeçalho vale: as redes privadas do Docker, onde o nginx roda junto da API (opção A) |
+| `TRUSTED_PROXY_IPS` | (vazio) | IPs avulsos, separados por vírgula: **o IP da máquina do frontend** (opções B e C) |
+
+Nas opções B e C, ponha `TRUSTED_PROXY_IPS=IP_DA_MAQUINA_DO_FRONTEND` no `.env` do backend. Sem isso, a API vê todos os usuários como o IP do nginx e eles dividem o mesmo limite de tentativas (seguro, mas ruim para quem usa a interface). Um valor malformado impede a API de subir, com a variável no erro. Uma conexão local ao Docker do próprio backend (`localhost:8000`) também cai na rede padrão; não é uma origem externa.
+
+Também no backend: `ENABLE_QUOTE_SIMULATION` vem **desligado** (a cotação manual de "Simular cotação" seria avaliada pelas regras de todos os usuários do ativo; `true` no `.env` liga, para uma demonstração), e `MAX_PRICE_SUBSCRIPTIONS` / `MAX_PATTERN_SUBSCRIPTIONS` (padrão 10 e 20) limitam as assinaturas por usuário.
+
 ## Por que o endereço anunciado importa
 
 O cliente conecta em `PULSAR_URL`, mas o broker responde com o endereço que ele **anuncia**. Se anunciar `localhost` ou o nome interno do contêiner, outra máquina não consegue conectar. Por isso `PULSAR_ADVERTISED_ADDRESS` é obrigatório no compose do middleware. A imagem do Pulsar só lê essa configuração através do `apply-config-from-env.py`, que o compose executa antes de iniciar o standalone (variáveis `PULSAR_PREFIX_*` são gravadas no `standalone.conf`).
@@ -148,5 +161,6 @@ No fim ele remove os três projetos e os dados (sem `-Keep`). Precisa de cerca d
 
 - **Worker `unhealthy` ou sem conectar:** `PULSAR_URL` errado, porta 6650 bloqueada, ou `PULSAR_ADVERTISED_ADDRESS` apontando para `localhost`.
 - **`set PULSAR_URL in .env`:** o compose do backend exige as variáveis; confira se passou `--env-file .env`.
+- **Todos os usuários caem no mesmo limite de tentativas (429 "Muitas tentativas"):** falta `TRUSTED_PROXY_IPS` com o IP da máquina do frontend no `.env` do backend.
 - **Frontend mostra API indisponível:** confira `API_URL` e se a porta 8000 da máquina do backend está acessível a partir da máquina do frontend.
 - **Assinatura de preço sem alerta:** confira se a Function está rodando (`.../functions/public/default/price-<id>/status`, campo `numRunning`) e procure `Price Functions` ou `Could not deploy` no log da API. Uma Function recém-criada leva alguns segundos para começar a ler cotações.

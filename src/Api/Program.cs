@@ -2,14 +2,15 @@ using System.Security.Claims;
 using System.Threading.RateLimiting;
 using Api.Alerts;
 using Api.Auth;
+using Api.Config;
 using Api.Data;
+using Api.Network;
 using Api.Preferences;
 using Api.Pulsar;
 using Api.Quotes;
 using Api.Realtime;
 using Api.Subscriptions;
 using Microsoft.AspNetCore.DataProtection;
-using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Http.Resilience;
@@ -127,15 +128,15 @@ builder.Services.AddRateLimiter(o =>
             _ => new FixedWindowRateLimiterOptions { PermitLimit = simulatePermitLimit, Window = TimeSpan.FromMinutes(1) }));
 });
 
+builder.Services.AddSingleton(SubscriptionLimits.From(builder.Configuration));
+
 builder.Services.AddHealthChecks().AddCheck<DatabaseHealthCheck>("postgres");
 
 var app = builder.Build();
 
-// Behind nginx the client IP arrives in X-Forwarded-For. The API is only reachable inside the Docker network.
-var forwarded = new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto };
-forwarded.KnownIPNetworks.Clear();
-forwarded.KnownProxies.Clear();
-app.UseForwardedHeaders(forwarded);
+// Behind nginx the client IP arrives in X-Forwarded-For. It is believed only from the configured proxies; with the API
+// port published (several machines) anyone else could otherwise forge it and sidestep the attempt limit.
+app.UseForwardedHeaders(TrustedProxies.Options(app.Configuration));
 
 if (app.Configuration.GetValue<bool>("APPLY_MIGRATIONS"))
 {
@@ -154,6 +155,7 @@ app.UseRateLimiter(); // after authentication: the simulate-quote limit is per u
 app.UseCsrfValidation();
 
 app.MapHealthChecks("/health");
+app.MapConfigEndpoints();
 app.MapAuthEndpoints();
 app.MapSubscriptionEndpoints();
 app.MapQuoteEndpoints();

@@ -15,7 +15,7 @@ App Angular 22 em [src/frontend](../src/frontend) (standalone, signals, zoneless
 | Histórico | `/alertas` (`?assinatura=&pagina=`) | Todos os alertas, paginados, com filtro por assinatura |
 | Configurações | `/configuracoes` | E-mail ligado/desligado e frequência |
 
-O menu tem Painel, Histórico e Configurações; "Nova assinatura" e "Simular cotação" ficam nos botões do painel e dos cards. O cabeçalho cabe numa linha a partir de 320 px (em telas estreitas, menu só com ícones e e-mail/Sair num menu da conta) e mostra o estado do tempo real ("Ao vivo" ou "Reconectando…"). Uma faixa no topo aparece quando a fonte de preços está falhando para algum ativo do usuário (veja `SIMULATED_FAILURE_RATE` para demonstrar); usuários sem e-mail confirmado veem um aviso com "Reenviar e-mail". O contador de "novos" do painel é o total de alertas não lidos (`/api/alerts/unread-count`), atualizado ao chegar alerta e ao marcar como lido.
+O menu tem Painel, Histórico e Configurações; "Nova assinatura" e "Simular cotação" (só com `ENABLE_QUOTE_SIMULATION` ligado) ficam nos botões do painel e dos cards. O cabeçalho cabe numa linha a partir de 320 px (em telas estreitas, menu só com ícones e e-mail/Sair num menu da conta) e mostra o estado do tempo real ("Ao vivo" ou "Reconectando…"). Uma faixa no topo aparece quando a fonte de preços está falhando para algum ativo do usuário (veja `SIMULATED_FAILURE_RATE` para demonstrar); usuários sem e-mail confirmado veem um aviso com "Reenviar e-mail". O contador de "novos" do painel é o total de alertas não lidos (`/api/alerts/unread-count`), atualizado ao chegar alerta e ao marcar como lido.
 
 **API fora do ar:** com a página aberta, o app mantém a tela, mostra "Reconectando…" e tenta de novo sozinho (espera crescente até 15 s); ao voltar, recarrega cotações, alertas e contador. Só vai para "Entrar" quando a API responde 401 e `/api/auth/me` confirma que a sessão acabou. Abrir ou recarregar a página com a API parada leva a "Entrar", com o aviso "A API ainda não respondeu".
 
@@ -55,6 +55,16 @@ $env:SIMULATED_FAILURE_RATE="0.8"; docker compose up -d ingestor   # ou ponha no
 ```
 
 **Simular cotação:** `POST /api/quotes/simulate` com `{ "asset": "PETR4", "price": 41.5 }` publica uma cotação `source: manual` para um ativo que o usuário monitora. Limite: `RateLimit__SimulateQuotePermitLimit` envios por minuto e por usuário (padrão 6).
+
+A cotação manual **não é isolada por usuário**: ela entra em `raw-opportunities` como qualquer outra, então as Functions e o cep-worker de todos que monitoram o ativo a avaliam (podem gerar alertas para eles), e ela vira o `previous_price` da próxima cotação real. Por isso a função é uma chave, `ENABLE_QUOTE_SIMULATION` (padrão no código: desligada; ligada em `docker-compose.yml`, desligada em `docker-compose.backend.yml`). Desligada, `POST /api/quotes/simulate` responde 404 e a interface esconde os botões "Simular", os links e a página `/simular` (a rota volta ao painel). A interface descobre o valor em `GET /api/config`, público, que responde `{ "quoteSimulationEnabled": true, "limits": { "priceSubscriptions": 10, "patternSubscriptions": 20 } }`.
+
+## Limite de assinaturas por usuário
+
+`MAX_PRICE_SUBSCRIPTIONS` (padrão 10) e `MAX_PATTERN_SUBSCRIPTIONS` (padrão 20), na API. Cada alvo de preço é uma Pulsar Function, então o limite protege o broker. Acima dele, `POST /api/subscriptions/price` ou `/pattern` responde **409** com `{ "title": "Price target limit reached: 10 of 10. Delete one to create another.", "kind": "price", "used": 10, "limit": 10 }` e nada é criado, implantado nem publicado. A interface mostra "Você usa 7 de 10 alvos de preço" no formulário e no painel, bloqueia o botão quando está cheio e traduz o 409. A contagem e a inserção rodam numa transação sob um lock consultivo do Postgres por usuário (`pg_advisory_xact_lock`), então duas criações simultâneas não passam do limite; usuários diferentes não esperam um pelo outro.
+
+## IP do cliente e limite de tentativas
+
+O limite de tentativas de login e cadastro é por IP. O IP real vem de `X-Forwarded-For` (nginx), mas só de remetentes confiáveis: `TRUSTED_PROXY_NETWORKS` (CIDR; padrão `172.16.0.0/12`, as redes do Docker) e `TRUSTED_PROXY_IPS` (IPs avulsos; a máquina do frontend no modo de várias máquinas). De qualquer outro remetente o cabeçalho é ignorado, então quem acessa a porta da API diretamente não consegue forjar o IP. Veja [DEPLOYMENT.md](../DEPLOYMENT.md#quem-pode-informar-o-ip-do-cliente).
 
 ## Alertas de preço (Pulsar Function)
 

@@ -112,6 +112,13 @@ services:
       <<: [*pulsar-env, *topics-env, *db-env, *email-env]
       APPLY_MIGRATIONS: "true"
       SEED_DEMO: ${SEED_DEMO:-true} # demo user and subscriptions (README); SEED_DEMO=false in .env turns it off
+      # "Simular cotação" publishes a quote every user of the asset sees: fine for a local demo (see docs/REFERENCIA.md).
+      ENABLE_QUOTE_SIMULATION: ${ENABLE_QUOTE_SIMULATION:-true}
+      MAX_PRICE_SUBSCRIPTIONS: ${MAX_PRICE_SUBSCRIPTIONS:-10}
+      MAX_PATTERN_SUBSCRIPTIONS: ${MAX_PATTERN_SUBSCRIPTIONS:-20}
+      # Senders trusted to say the client IP (X-Forwarded-For): the Docker networks, where nginx runs.
+      TRUSTED_PROXY_NETWORKS: ${TRUSTED_PROXY_NETWORKS:-172.16.0.0/12}
+      TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-}
     depends_on:
       postgres:
         condition: service_healthy

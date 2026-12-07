@@ -26,7 +26,8 @@ public static class SubscriptionEndpoints
 
         // A rule already satisfied at creation does not fire: the Function only reacts to crossings.
         group.MapPost("/price", async (CreatePriceSubscriptionRequest req, ClaimsPrincipal user, AppDbContext db,
-            IDesiredAssetsPublisher desiredAssets, IPriceFunctions functions, MarketConnections connections, ILoggerFactory loggers, CancellationToken ct) =>
+            IDesiredAssetsPublisher desiredAssets, IPriceFunctions functions, MarketConnections connections, SubscriptionLimits limits,
+            ILoggerFactory loggers, CancellationToken ct) =>
         {
             var errors = SubscriptionValidator.Validate(req);
             if (errors.Count > 0) return Results.ValidationProblem(errors);
@@ -43,8 +44,18 @@ public static class SubscriptionEndpoints
                 FunctionName = PriceFunction.NameFor(id),
                 CreatedAt = DateTimeOffset.UtcNow,
             };
-            db.PriceSubscriptions.Add(sub);
-            await db.SaveChangesAsync(ct);
+
+            // Counting and inserting under the user lock, in one transaction: simultaneous creations cannot pass the limit.
+            await using (var tx = await db.Database.BeginTransactionAsync(ct))
+            {
+                await SubscriptionLimits.LockUserAsync(db, sub.UserId, ct);
+                var used = await db.PriceSubscriptions.CountAsync(s => s.UserId == sub.UserId, ct);
+                if (used >= limits.PriceSubscriptions)
+                    return LimitReached("Price target", "price", used, limits.PriceSubscriptions);
+                db.PriceSubscriptions.Add(sub);
+                await db.SaveChangesAsync(ct);
+                await tx.CommitAsync(ct);
+            }
             await connections.SyncUserAsync(sub.UserId, ct);
 
             var log = Logger(loggers);
@@ -78,7 +89,8 @@ public static class SubscriptionEndpoints
                 .ToListAsync(ct));
 
         group.MapPost("/pattern", async (CreatePatternSubscriptionRequest req, ClaimsPrincipal user, AppDbContext db,
-            IDesiredAssetsPublisher desiredAssets, ICepSubscriptionsPublisher cepSubscriptions, MarketConnections connections, ILoggerFactory loggers, CancellationToken ct) =>
+            IDesiredAssetsPublisher desiredAssets, ICepSubscriptionsPublisher cepSubscriptions, MarketConnections connections,
+            SubscriptionLimits limits, ILoggerFactory loggers, CancellationToken ct) =>
         {
             var errors = SubscriptionValidator.Validate(req);
             if (errors.Count > 0) return Results.ValidationProblem(errors);
@@ -94,8 +106,17 @@ public static class SubscriptionEndpoints
                 WindowSecs = req.WindowSecs,
                 CreatedAt = DateTimeOffset.UtcNow,
             };
-            db.PatternSubscriptions.Add(sub);
-            await db.SaveChangesAsync(ct);
+
+            await using (var tx = await db.Database.BeginTransactionAsync(ct))
+            {
+                await SubscriptionLimits.LockUserAsync(db, sub.UserId, ct);
+                var used = await db.PatternSubscriptions.CountAsync(s => s.UserId == sub.UserId, ct);
+                if (used >= limits.PatternSubscriptions)
+                    return LimitReached("Pattern", "pattern", used, limits.PatternSubscriptions);
+                db.PatternSubscriptions.Add(sub);
+                await db.SaveChangesAsync(ct);
+                await tx.CommitAsync(ct);
+            }
             await connections.SyncUserAsync(sub.UserId, ct);
 
             var log = Logger(loggers);
@@ -138,6 +159,11 @@ public static class SubscriptionEndpoints
             log.LogWarning(ex, "Could not {What} for subscription {SubscriptionId}; the reconciliation will retry", what, subscriptionId);
         }
     }
+
+    // 409 with the numbers, so the interface can show the usage ("10 of 10").
+    private static IResult LimitReached(string what, string kind, int used, int limit) =>
+        Results.Json(new { title = $"{what} limit reached: {used} of {limit}. Delete one to create another.", kind, used, limit },
+            statusCode: StatusCodes.Status409Conflict);
 
     private static ILogger Logger(ILoggerFactory loggers) => loggers.CreateLogger(typeof(SubscriptionEndpoints));
 

@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { errorMessage } from '../../core/api-errors';
+import { ConfigService } from '../../core/config.service';
 import {
   describeRule, distanceToTarget, formatBRL, formatNumber, formatPct, formatTarget, satisfiedNote,
 } from '../../core/format';
@@ -66,9 +67,11 @@ import { ConfirmRemove, QuoteFreshness } from './card-parts';
           <a class="btn-ghost btn-sm" routerLink="/alertas" [queryParams]="{ assinatura: s.id }">
             <app-icon name="bell" [size]="14" />Alertas<span class="sr-only"> de {{ s.asset }}</span>
           </a>
-          <a class="btn-ghost btn-sm" routerLink="/simular" [queryParams]="{ ativo: s.asset }">
-            <app-icon name="flask" [size]="14" />Simular<span class="sr-only"> cotação de {{ s.asset }}</span>
-          </a>
+          @if (config.quoteSimulation()) {
+            <a class="btn-ghost btn-sm" routerLink="/simular" [queryParams]="{ ativo: s.asset }">
+              <app-icon name="flask" [size]="14" />Simular<span class="sr-only"> cotação de {{ s.asset }}</span>
+            </a>
+          }
           <span class="ml-auto"><app-confirm-remove [what]="s.asset + ', ' + rule()" [busy]="removing()" (confirm)="remove()" /></span>
         </div>
       </div>
@@ -76,6 +79,7 @@ import { ConfirmRemove, QuoteFreshness } from './card-parts';
   `,
 })
 export class PriceCard {
+  protected readonly config = inject(ConfigService);
   private readonly market = inject(MarketService);
   private readonly subscriptions = inject(SubscriptionsService);
   private readonly toast = inject(ToastService);

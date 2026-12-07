@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSign
 import { FormField, form, max, min, required, submit, validate } from '@angular/forms/signals';
 import { Router, RouterLink } from '@angular/router';
 import { errorMessage, fieldErrors } from '../core/api-errors';
+import { ConfigService } from '../core/config.service';
 import {
   PATTERN_INFO, TICKER, distanceToTarget, formatBRL, formatDuration, normalizeTicker, ruleSatisfied,
 } from '../core/format';
@@ -66,6 +67,12 @@ const tickerError = (value: string) =>
               O alerta dispara quando o preço <strong>cruza</strong> o alvo: a cotação anterior estava do outro lado e a atual
               atende à regra. Ele volta a disparar a cada novo cruzamento.
             </p>
+          @if (subscriptions.priceUsage(); as u) {
+            <p class="mt-3 text-sm font-semibold" [class.text-down]="u.full" [class.text-ink-2]="!u.full" role="status">
+              Você usa {{ u.used }} de {{ u.limit }} {{ u.limit === 1 ? 'alvo de preço' : 'alvos de preço' }}.
+              @if (u.full) { Limite atingido: exclua um alvo no painel para criar outro. }
+            </p>
+          }
           </div>
 
           <div class="grid gap-5 sm:grid-cols-2">
@@ -124,7 +131,7 @@ const tickerError = (value: string) =>
           }
 
           <div class="flex flex-wrap gap-3 border-t border-line pt-5">
-            <button type="submit" class="btn-primary" [disabled]="pf().submitting()">
+            <button type="submit" class="btn-primary" [disabled]="pf().submitting() || !!subscriptions.priceUsage()?.full">
               {{ pf().submitting() ? 'Criando…' : 'Criar alvo de preço' }}
             </button>
             <a routerLink="/" class="btn-ghost">Cancelar</a>
@@ -141,6 +148,12 @@ const tickerError = (value: string) =>
               Olha a sequência de cotações, não um valor isolado. Dispara na cotação que completa o padrão e só volta a
               disparar depois que ele se desfaz.
             </p>
+          @if (subscriptions.patternUsage(); as u) {
+            <p class="mt-3 text-sm font-semibold" [class.text-down]="u.full" [class.text-ink-2]="!u.full" role="status">
+              Você usa {{ u.used }} de {{ u.limit }} {{ u.limit === 1 ? 'padrão' : 'padrões' }}.
+              @if (u.full) { Limite atingido: exclua um padrão no painel para criar outro. }
+            </p>
+          }
           </div>
 
           <div class="sm:max-w-xs">
@@ -221,7 +234,7 @@ const tickerError = (value: string) =>
           }
 
           <div class="flex flex-wrap gap-3 border-t border-line pt-5">
-            <button type="submit" class="btn-primary" [disabled]="cf().submitting()">
+            <button type="submit" class="btn-primary" [disabled]="cf().submitting() || !!subscriptions.patternUsage()?.full">
               {{ cf().submitting() ? 'Criando…' : 'Criar padrão' }}
             </button>
             <a routerLink="/" class="btn-ghost">Cancelar</a>
@@ -251,16 +264,19 @@ const tickerError = (value: string) =>
             <span>Quando a regra for atendida, o alerta chega na hora no painel e por e-mail, conforme as suas configurações.</span>
           </li>
         </ol>
-        <p class="mt-4 border-t border-line pt-4 text-sm text-ink-2">
-          Para não esperar o mercado, use <a routerLink="/simular" class="link">Simular cotação</a> depois de criar.
-        </p>
+        @if (config.quoteSimulation()) {
+          <p class="mt-4 border-t border-line pt-4 text-sm text-ink-2">
+            Para não esperar o mercado, use <a routerLink="/simular" class="link">Simular cotação</a> depois de criar.
+          </p>
+        }
       </aside>
       </div>
     </div>
   `,
 })
 export class NewSubscription {
-  private readonly subscriptions = inject(SubscriptionsService);
+  protected readonly subscriptions = inject(SubscriptionsService);
+  protected readonly config = inject(ConfigService);
   private readonly market = inject(MarketService);
   private readonly toast = inject(ToastService);
   private readonly router = inject(Router);

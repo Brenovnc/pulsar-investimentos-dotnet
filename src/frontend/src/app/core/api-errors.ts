@@ -18,6 +18,8 @@ const TRANSLATIONS: [RegExp, string][] = [
   [/count must be between (\d+) and (\d+)/i, 'Escolha entre $1 e $2 cotações.'],
   [/percentage must be/i, 'A queda precisa ser maior que 0% e no máximo 100%.'],
   [/window must be between (\d+) and (\d+)/i, 'A janela precisa ter entre 10 segundos e 24 horas.'],
+  [/price target limit reached: (\d+) of (\d+)/i, 'Limite atingido: você já usa $1 de $2 alvos de preço. Exclua um para criar outro.'],
+  [/pattern limit reached: (\d+) of (\d+)/i, 'Limite atingido: você já usa $1 de $2 padrões. Exclua um para criar outro.'],
   [/csrf/i, 'Sua sessão mudou em outra aba. Recarregue a página e tente de novo.'],
 ];
 

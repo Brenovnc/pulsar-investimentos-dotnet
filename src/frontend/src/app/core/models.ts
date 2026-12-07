@@ -104,3 +104,9 @@ export interface EmailPreferences {
   enabled: boolean;
   frequency: EmailFrequency;
 }
+
+/** GET /api/config: switches and limits of this deployment. */
+export interface AppConfig {
+  quoteSimulationEnabled: boolean;
+  limits: { priceSubscriptions: number; patternSubscriptions: number };
+}

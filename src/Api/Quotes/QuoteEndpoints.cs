@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Api.Config;
 using Api.Data;
 using Api.Realtime;
 using Api.Subscriptions;
@@ -37,7 +38,12 @@ public static class QuoteEndpoints
             return assets.Select(a => new RecentQuotesResponse(a, recent.Get(a))).ToList();
         });
 
-        // "Simular cotação": publishes a manual quote that goes through the same pipeline as real ones.
+        // Not mapped when turned off, so the route answers 404 as if the feature did not exist.
+        if (!ConfigEndpoints.QuoteSimulationEnabled(app.ServiceProvider.GetRequiredService<IConfiguration>())) return;
+
+        // "Simular cotação": publishes a manual quote that goes through the same pipeline as real ones. The quote is
+        // shared: the Functions and pattern rules of every user of the asset evaluate it, and it becomes the previous
+        // price of the next real quote. Hence ENABLE_QUOTE_SIMULATION (off outside a local demo).
         group.MapPost("/simulate", async (SimulateQuoteRequest req, ClaimsPrincipal user, AppDbContext db,
             IQuotePublisher publisher, CancellationToken ct) =>
         {

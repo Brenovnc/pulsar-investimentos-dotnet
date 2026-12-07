@@ -86,6 +86,14 @@ services:
       <<: [*pulsar-env, *topics-env, *db-env, *email-env]
       APPLY_MIGRATIONS: "true"
       SEED_DEMO: ${SEED_DEMO:-false}
+      # Off here: with the API reachable by others, a simulated quote would reach every user of the asset.
+      ENABLE_QUOTE_SIMULATION: ${ENABLE_QUOTE_SIMULATION:-false}
+      MAX_PRICE_SUBSCRIPTIONS: ${MAX_PRICE_SUBSCRIPTIONS:-10}
+      MAX_PATTERN_SUBSCRIPTIONS: ${MAX_PATTERN_SUBSCRIPTIONS:-20}
+      # The API port is published, so the client IP (X-Forwarded-For) is believed only from these senders: set
+      # TRUSTED_PROXY_IPS to the IP of the frontend machine (its nginx), see DEPLOYMENT.md.
+      TRUSTED_PROXY_NETWORKS: ${TRUSTED_PROXY_NETWORKS:-172.16.0.0/12}
+      TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-}
     ports:
       - "${API_PORT:-8000}:8080" # the frontend machine's nginx proxies to this
     depends_on:
