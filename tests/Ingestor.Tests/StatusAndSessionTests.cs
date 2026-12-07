@@ -33,6 +33,17 @@ public class StatusAndSessionTests
     }
 
     [Fact]
+    public void Every_status_carries_the_polling_interval()
+    {
+        var board = new AssetStatusBoard(TimeProvider.System, "simulated", TimeSpan.FromSeconds(5));
+        board.Starting("PETR4");
+        board.Failed("PETR4", "timeout");
+
+        Assert.All(Drain(board), s => Assert.Equal(5, s.IntervalSeconds));
+        Assert.Equal(5, board.Snapshot().Single().IntervalSeconds);
+    }
+
+    [Fact]
     public void Long_errors_are_summarized()
     {
         var board = new AssetStatusBoard(TimeProvider.System, "brapi");

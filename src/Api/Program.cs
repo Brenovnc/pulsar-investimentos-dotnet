@@ -51,6 +51,7 @@ builder.Services.AddHostedService<PulsarStartup>();
 builder.Services.AddSignalR();
 builder.Services.AddSingleton<MarketConnections>();
 builder.Services.AddSingleton<SystemStatusBoard>();
+builder.Services.AddSingleton<RecentQuotes>();
 builder.Services.AddSingleton<AlertStore>();
 builder.Services.AddHostedService<AlertConsumer>();
 builder.Services.AddHostedService<LivePriceRelay>();

@@ -116,4 +116,6 @@ public sealed record SystemStatusMessage(
     DateTimeOffset? LastQuoteAt,
     DateTimeOffset? FailingSince,
     string? LastError,
-    DateTimeOffset Timestamp);
+    DateTimeOffset Timestamp,
+    // Polling interval of the source: the interface flags a quote older than twice this as late.
+    int? IntervalSeconds = null);

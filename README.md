@@ -10,6 +10,25 @@ docker compose up --build
 
 Interface em http://localhost:3000 e caixa de e-mails em http://localhost:8025. Para rodar em duas ou três máquinas, veja [DEPLOYMENT.md](DEPLOYMENT.md).
 
+## Interface (Angular)
+
+App Angular 22 em [src/frontend](src/frontend) (standalone, signals, zoneless, Signal Forms, rotas lazy, Tailwind v4), compilado na imagem do `frontend` e servido pelo nginx, que também faz proxy de `/api` e `/hubs` para a API: para o navegador tudo é a mesma origem, e o cookie de sessão e o CSRF (cookie `XSRF-TOKEN` ecoado no cabeçalho `X-XSRF-TOKEN` pelo `HttpClient`) funcionam sem CORS.
+
+| Tela | Rota | O que tem |
+|---|---|---|
+| Entrar / Criar conta | `/entrar`, `/criar-conta` | Resultado do link de confirmação (`?emailConfirmed=`) |
+| Painel | `/` | Cards de preço (preço ao vivo, distância até o alvo, fonte, "última cotação há X", "Sem cotações recentes" quando passa do dobro do intervalo da fonte, aviso de regra já atendida), cards de padrão com gráfico das últimas cotações e alertas recentes em tempo real |
+| Nova assinatura | `/assinaturas/nova` (`?tipo=padrao`) | Formulários de alvo de preço e de padrão, com validação e explicação de cada padrão |
+| Simular cotação | `/simular` (`?ativo=`) | Envio de cotação manual, com ajustes rápidos e atalhos para cruzar cada alvo |
+| Histórico | `/alertas` (`?assinatura=&pagina=`) | Todos os alertas, paginados, com filtro por assinatura |
+| Configurações | `/configuracoes` | E-mail ligado/desligado e frequência |
+
+O menu tem Painel, Histórico e Configurações; "Nova assinatura" e "Simular cotação" ficam nos botões do painel e dos cards. O cabeçalho cabe numa linha a partir de 320 px (em telas estreitas, menu só com ícones e e-mail/Sair num menu da conta) e mostra o estado do tempo real ("Ao vivo" ou "Reconectando…"). Uma faixa no topo aparece quando a fonte de preços está falhando para algum ativo do usuário (veja `SIMULATED_FAILURE_RATE` para demonstrar); usuários sem e-mail confirmado veem um aviso com "Reenviar e-mail". O contador de "novos" do painel é o total de alertas não lidos (`/api/alerts/unread-count`), atualizado ao chegar alerta e ao marcar como lido.
+
+**API fora do ar:** com a página aberta, o app mantém a tela, mostra "Reconectando…" e tenta de novo sozinho (espera crescente até 15 s); ao voltar, recarrega cotações, alertas e contador. Só vai para "Entrar" quando a API responde 401 e `/api/auth/me` confirma que a sessão acabou. Abrir ou recarregar a página com a API parada leva a "Entrar", com o aviso "A API ainda não respondeu".
+
+Para desenvolver com recarga automática: exponha a API na porta 8000 (veja o comentário no topo do `docker-compose.yml`) e rode `npm start` em `src/frontend` (http://localhost:4200, com proxy de `/api` e `/hubs` para `localhost:8000`).
+
 ## Ingestor e fontes de preço
 
 O ingestor mantém uma única rotina de consulta por ativo monitorado, compartilhada por todas as assinaturas (de preço ou de padrão) daquele ativo. Ele reconstrói essa demanda ao subir lendo do início o tópico compactado `desired-assets`, então reiniciá-lo não perde nada.
@@ -21,6 +40,7 @@ Cada cotação vai para `raw-opportunities` com `quote_id`, `asset`, `price`, `p
 | `PRICE_SOURCE` | `simulated` | `simulated` ou `brapi` |
 | `SIMULATED_INTERVAL_SECONDS` | `5` | Intervalo entre cotações simuladas de um ativo |
 | `SIMULATED_SEED` | (vazio) | Semente que torna a sequência simulada reproduzível |
+| `SIMULATED_FAILURE_RATE` | `0` | Só para demonstração: fração (0 a 1) das consultas ao simulador que falham (veja **Falhas**) |
 | `BRAPI_TOKEN` | (vazio) | Token da brapi.dev (opcional: PETR4, VALE3, ITUB4 e MGLU3 funcionam sem token). Só no `.env` |
 | `BRAPI_INTERVAL_SECONDS` | `300` | Intervalo entre consultas à brapi por ativo |
 | `BRAPI_MARKET_HOURS_ONLY` | `true` | Consulta a brapi só no pregão da B3 |
@@ -28,7 +48,13 @@ Cada cotação vai para `raw-opportunities` com `quote_id`, `asset`, `price`, `p
 
 **Simulador:** parte de um preço base (PETR4 38,50; VALE3 61,20; ITUB4 35,80; MGLU3 9,40; outros tickers recebem um preço derivado do nome, sempre o mesmo) e faz um passeio aleatório de até ±0,4% por passo. De vez em quando (8% dos passos) começa uma tendência de 3 a 6 quedas ou altas seguidas de 0,2% a 0,8% cada, para os padrões do CEP acontecerem. O preço fica entre 50% e 150% do preço base.
 
-**Falhas:** falhas temporárias da fonte (rede, HTTP 5xx/429, tempo esgotado) são repetidas até 3 vezes com espera crescente (cerca de 1 s, 2 s e 4 s). Se continuar falhando, o ativo fica como `failing` e a rotina tenta de novo no próximo intervalo, sem afetar os outros ativos. O estado de cada ativo (`starting`, `ok`, `failing` com "falhando desde" e último erro, `market_closed`, `stopped`) é publicado em `system-status` quando muda e a cada minuto.
+**Falhas:** falhas temporárias da fonte (rede, HTTP 5xx/429, tempo esgotado) são repetidas até 3 vezes com espera crescente (cerca de 1 s, 2 s e 4 s). Se continuar falhando, o ativo fica como `failing` e a rotina tenta de novo no próximo intervalo, sem afetar os outros ativos. O estado de cada ativo (`starting`, `ok`, `failing` com "falhando desde" e último erro, `market_closed`, `stopped`) é publicado em `system-status` quando muda e a cada minuto, junto com `interval_seconds` (o intervalo de consulta da fonte), que a interface usa para marcar cotações atrasadas.
+
+**Demonstração de falhas:** com `SIMULATED_FAILURE_RATE` (0 a 1) no `.env`, cada consulta ao simulador falha com essa probabilidade, de forma independente (a falha é temporária, então entra nas novas tentativas). Uma rodada só termina em `failing` quando a consulta e as 3 novas tentativas falham: com taxa `r`, isso acontece em `r⁴` das rodadas. Com `0.8`, cerca de 4 em cada 10 rodadas falham e a faixa "A fonte de preços está falhando" aparece e some na interface; com `1`, o ativo fica `failing` o tempo todo. No log do ingestor aparecem as linhas `Price source failed for ... simulated failure`, e em `system-status`, as mudanças de estado com o último erro. Uma consulta que falha não avança o passeio aleatório.
+
+```powershell
+$env:SIMULATED_FAILURE_RATE="0.8"; docker compose up -d ingestor   # ou ponha no .env
+```
 
 **Simular cotação:** `POST /api/quotes/simulate` com `{ "asset": "PETR4", "price": 41.5 }` publica uma cotação `source: manual` para um ativo que o usuário monitora. Limite: `RateLimit__SimulateQuotePermitLimit` envios por minuto e por usuário (padrão 6).
 
@@ -88,8 +114,10 @@ O navegador nunca fala com o Pulsar: a API consome os tópicos e repassa pelo hu
 | Método e rota | Descrição |
 |---|---|
 | `GET /api/alerts?page=1&pageSize=20&subscriptionId=` | Histórico de alertas do usuário, do mais novo para o mais antigo (`pageSize` até 100), opcionalmente de uma assinatura. Resposta: `{ items, page, pageSize, total }` |
+| `GET /api/alerts/unread-count` | `{ count }`: total de alertas não lidos do usuário (o contador do painel) |
 | `POST /api/alerts/{id}/read` | Marca como lido (idempotente; mantém a primeira data de leitura) |
 | `GET /api/quotes/latest` | Última cotação conhecida de cada ativo monitorado, para preencher a tela antes do primeiro evento ao vivo |
+| `GET /api/quotes/recent` | Últimas 30 cotações de cada ativo monitorado (`[{ asset, prices: [{ price, timestamp }] }]`), para os gráficos dos cards de padrão. Ficam em memória na API, alimentadas pelo mesmo leitor do preço ao vivo: depois de reiniciar a API, voltam a encher conforme as cotações chegam |
 
 **Uma instância da API:** o SignalR roda sem backplane, então cada navegador precisa estar conectado à instância que consome os alertas. A assinatura Failover deixa uma segunda instância apenas de reserva.
 
@@ -176,6 +204,7 @@ O Postgres é a fonte da verdade: a API publica em `desired-assets` e `cep-subsc
 ```powershell
 dotnet test                        # .NET (xUnit)
 ./scripts/test-function.ps1        # Pulsar Function (pytest, num contêiner Python 3.14: não precisa de Python local)
+cd src/frontend; npm ci; npm test  # Interface (Vitest): formatação e formulários
 ```
 
 Os testes de integração usam Testcontainers (Postgres e Pulsar), então precisam do Docker rodando.

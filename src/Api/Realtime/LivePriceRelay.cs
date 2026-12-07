@@ -14,7 +14,7 @@ namespace Api.Realtime;
 /// starts at the newest message: an old quote has no value as a live price, and the screen starts from
 /// GET /api/quotes/latest instead.
 /// </summary>
-public sealed class LivePriceRelay(IPulsarClient client, IHubContext<MarketHub> hub, ILogger<LivePriceRelay> logger)
+public sealed class LivePriceRelay(IPulsarClient client, IHubContext<MarketHub> hub, RecentQuotes recent, ILogger<LivePriceRelay> logger)
     : BackgroundService
 {
     protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
@@ -41,6 +41,7 @@ public sealed class LivePriceRelay(IPulsarClient client, IHubContext<MarketHub> 
             }
             if (quote is not { Asset.Length: > 0 }) continue;
 
+            recent.Observe(quote);
             await hub.Clients.Group(MarketConnections.AssetGroup(quote.Asset)).SendAsync(MarketEvents.Price, quote, ct);
         }
     }

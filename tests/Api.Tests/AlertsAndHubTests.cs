@@ -4,6 +4,7 @@ using System.Text.Json;
 using Api.Alerts;
 using Api.Data;
 using Microsoft.Extensions.DependencyInjection;
+using Shared.Alerts;
 using Shared.Contracts;
 using Shared.Quotes;
 using static Api.Tests.TestData;
@@ -115,6 +116,24 @@ public class AlertsAndHubTests(PostgresFixture pg)
         var again = (await user.Http.GetFromJsonAsync<JsonElement>("/api/alerts")).GetProperty("items")[0].GetProperty("readAt").GetDateTimeOffset();
         Assert.Equal(readAt, again);
         Assert.Equal(HttpStatusCode.NotFound, (await user.PostAsync("/api/alerts/nope/read")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Unread_count_covers_all_of_the_users_unread_alerts()
+    {
+        var user = await NewUserAsync(pg.Factory);
+        var other = await NewUserAsync(pg.Factory);
+        var userId = await user.UserIdAsync();
+        var sub = await CreatePatternAsync(user, new { asset = "PETR4", pattern = "consecutive_drops", count = 3 });
+        for (var i = 1; i <= 12; i++) await Store.SaveAsync(ToEntity(DropsAlert(sub, userId, "PETR4", $"q{i}")), default);
+
+        async Task<int> UnreadOf(ApiClient u) =>
+            (await u.Http.GetFromJsonAsync<JsonElement>("/api/alerts/unread-count")).GetProperty("count").GetInt32();
+
+        Assert.Equal(12, await UnreadOf(user));
+        await user.PostAsync($"/api/alerts/{AlertIds.For(sub, "q3")}/read");
+        Assert.Equal(11, await UnreadOf(user));
+        Assert.Equal(0, await UnreadOf(other));
     }
 
     [Fact]

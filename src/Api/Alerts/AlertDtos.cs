@@ -23,3 +23,5 @@ public sealed record AlertResponse(
 }
 
 public sealed record AlertPage(IReadOnlyList<AlertResponse> Items, int Page, int PageSize, int Total);
+
+public sealed record UnreadCount(int Count);

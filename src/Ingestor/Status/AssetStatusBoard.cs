@@ -7,8 +7,10 @@ namespace Ingestor.Status;
 /// Current health of each polled asset. Every meaningful change (status or error text) is queued in
 /// <see cref="Changes"/>; <see cref="StatusReporter"/> publishes those and the full snapshot every minute.
 /// </summary>
-public sealed class AssetStatusBoard(TimeProvider time, string source)
+public sealed class AssetStatusBoard(TimeProvider time, string source, TimeSpan? interval = null)
 {
+    private readonly int? _intervalSeconds = interval is { } i ? (int)Math.Ceiling(i.TotalSeconds) : null;
+
     private const int MaxErrorLength = 200;
 
     private readonly Dictionary<string, SystemStatusMessage> _byAsset = [];
@@ -28,7 +30,7 @@ public sealed class AssetStatusBoard(TimeProvider time, string source)
     }
 
     public void Starting(string asset) =>
-        Update(asset, _ => new SystemStatusMessage(asset, source, AssetStatuses.Starting, null, null, null, time.GetUtcNow()));
+        Update(asset, _ => New(asset, AssetStatuses.Starting));
 
     public void QuotePublished(string asset, DateTimeOffset at) =>
         Update(asset, current => New(asset, AssetStatuses.Ok, lastQuoteAt: at));
@@ -54,7 +56,7 @@ public sealed class AssetStatusBoard(TimeProvider time, string source)
 
     private SystemStatusMessage New(string asset, string status, DateTimeOffset? lastQuoteAt = null,
         DateTimeOffset? failingSince = null, string? lastError = null) =>
-        new(asset, source, status, lastQuoteAt, failingSince, lastError, time.GetUtcNow());
+        new(asset, source, status, lastQuoteAt, failingSince, lastError, time.GetUtcNow(), _intervalSeconds);
 
     private void Update(string asset, Func<SystemStatusMessage?, SystemStatusMessage> next)
     {

@@ -93,7 +93,7 @@ O cliente conecta em `PULSAR_URL`, mas o broker responde com o endereço que ele
 
 1. `docker compose ps` (ou `-f <arquivo> ps`): todos os serviços `healthy`.
 2. Os logs de `ingestor`, `cep-worker` e `notifier` mostram `connected to Pulsar`; o do ingestor também mostra `Desired assets rebuilt` e, com assinaturas criadas, `Quote published`. Com alertas, o do notifier mostra uma linha por alerta (`Queued`, `EmailNotConfirmed`…) e `E-mail sent to user` a cada envio.
-3. Abra o frontend: a página provisória mostra "API: online".
+3. Abra o frontend: a tela "Entrar" aparece sem o aviso "A API ainda não respondeu" e, depois de entrar, o cabeçalho mostra "Ao vivo".
 4. Teste de ponta a ponta pelo nginx (o mesmo caminho do navegador), com a pilha no ar:
 
    ```powershell

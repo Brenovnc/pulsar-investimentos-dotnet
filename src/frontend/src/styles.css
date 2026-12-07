@@ -1,0 +1,85 @@
+@import "tailwindcss";
+
+/* Design tokens. Text inks are checked for at least 4.5:1 on both paper and surface. */
+@theme {
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", "SF Mono", Consolas, monospace;
+
+  --color-paper: #f4f3ee;
+  --color-surface: #ffffff;
+  --color-line: #dcd9cf;
+  --color-line-strong: #b9b5a8;
+  --color-ink: #17191d;
+  --color-ink-2: #464b54;
+  --color-ink-3: #5f646c;
+
+  --color-night: #14161b;
+  --color-night-2: #23262e;
+  --color-signal: #c8f169;
+
+  --color-brand: #2f3fd0;
+  --color-brand-strong: #2533ad;
+  --color-brand-soft: #eceefe;
+
+  --color-up: #126b38;
+  --color-up-soft: #e3f3e8;
+  --color-down: #b3261e;
+  --color-down-soft: #fbe9e7;
+  --color-warn: #7a4f00;
+  --color-warn-soft: #fff3d1;
+  --color-warn-line: #e9c46a;
+
+  --animate-arrive: arrive 2.4s ease-out;
+  --animate-pulse-dot: pulse-dot 2s ease-in-out infinite;
+
+  @keyframes arrive {
+    0% { background-color: var(--color-brand-soft); box-shadow: inset 3px 0 0 var(--color-brand); }
+    100% { background-color: transparent; box-shadow: inset 3px 0 0 transparent; }
+  }
+  @keyframes pulse-dot {
+    0%, 100% { opacity: 1; }
+    50% { opacity: .35; }
+  }
+}
+
+@layer base {
+  html { background: var(--color-paper); color: var(--color-ink); -webkit-text-size-adjust: 100%; }
+  body { font-family: var(--font-sans); min-height: 100dvh; }
+  h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; }
+
+  /* One visible focus style for every interactive element, also on the dark header. */
+  :focus-visible { outline: 3px solid var(--color-brand); outline-offset: 2px; border-radius: 4px; }
+  .on-dark :focus-visible { outline-color: var(--color-signal); }
+  .on-dark .on-light :focus-visible { outline-color: var(--color-brand); }
+
+  button:not(:disabled), [role="button"], summary, label[for] { cursor: pointer; }
+  input, select, textarea, button { font: inherit; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
+  }
+}
+
+/* Small set of shared building blocks; everything else is utilities in the templates. */
+/* Every page has the header's width and padding; page-columns is the shared main + side column split. */
+@utility page { @apply mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8; }
+@utility page-columns { @apply grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] xl:grid-cols-[minmax(0,1fr)_22rem]; }
+@utility card { @apply rounded-xl border border-line bg-surface; }
+@utility eyebrow { @apply text-xs font-semibold tracking-wider text-ink-3 uppercase; }
+
+@utility btn { @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-lg px-4 text-sm font-semibold whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-60; }
+@utility btn-primary { @apply btn bg-brand text-white hover:bg-brand-strong; }
+@utility btn-secondary { @apply btn border border-line-strong bg-surface text-ink hover:bg-paper; }
+@utility btn-ghost { @apply btn px-3 text-ink-2 hover:bg-paper hover:text-ink; }
+@utility btn-danger { @apply btn border border-down/40 bg-surface text-down hover:bg-down-soft; }
+@utility btn-sm { @apply min-h-8 px-3 text-xs; }
+
+@utility field-label { @apply mb-1.5 block text-sm font-semibold text-ink; }
+@utility field-hint { @apply mt-1.5 text-sm text-ink-3; }
+@utility field-error { @apply mt-1.5 flex items-start gap-1.5 text-sm font-medium text-down; }
+@utility input { @apply block min-h-11 w-full rounded-lg border border-line-strong bg-surface px-3 text-base text-ink placeholder:text-ink-3 focus-visible:border-brand aria-[invalid=true]:border-down; }
+
+@utility link { @apply font-semibold text-brand underline decoration-brand/30 underline-offset-4 hover:decoration-brand; }
+
+@utility skip-link { @apply sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-lg focus:bg-surface focus:px-4 focus:py-2 focus:text-ink focus:shadow-lg; }

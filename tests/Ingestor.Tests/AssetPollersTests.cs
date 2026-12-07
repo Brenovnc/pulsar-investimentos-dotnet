@@ -144,4 +144,53 @@ public class AssetPollersTests
         await Eventually(() => status.Get("BAD3")?.Status == AssetStatuses.Ok);
         Assert.Null(status.Get("BAD3")!.FailingSince);
     }
+
+    [Fact]
+    public async Task Simulated_failures_are_retried_and_a_run_of_them_marks_the_asset_as_failing()
+    {
+        var lastQuotes = new LastQuoteTracker();
+        lastQuotes.MarkReady();
+        // Draws below the rate fail: fail, ok (the retry recovers), then fail, fail, fail (all 3 attempts), then ok.
+        var draws = new Queue<double>([0.1, 0.9, 0.1, 0.1, 0.1]);
+        var source = new SimulatedPriceSource(new PriceSimulator(seed: 1), TimeSpan.FromMilliseconds(50), lastQuotes,
+            failureRate: 0.5, random: () => draws.TryDequeue(out var d) ? d : 0.9);
+        var (pollers, publisher, status) = Create(source, lastQuotes);
+        await using var _ = pollers;
+
+        pollers.Reconcile(new HashSet<string> { "PETR4" });
+
+        await Eventually(() => publisher.Quotes.Count >= 2 && status.Get("PETR4")?.Status == AssetStatuses.Ok);
+        Assert.Equal(PriceSimulator.BasePrices["PETR4"], publisher.Quotes.First().Price); // a failed attempt does not move the walk
+
+        // What went to system-status: the failing round in between, with the reason.
+        var changes = new List<SystemStatusMessage>();
+        while (status.Changes.TryRead(out var change)) changes.Add(change);
+        Assert.Equal([AssetStatuses.Starting, AssetStatuses.Ok, AssetStatuses.Failing, AssetStatuses.Ok], changes.Select(c => c.Status));
+        Assert.StartsWith("simulated failure for PETR4", changes[2].LastError);
+    }
+
+    [Fact]
+    public async Task A_failure_rate_of_one_keeps_the_asset_failing_with_the_reason()
+    {
+        var lastQuotes = new LastQuoteTracker();
+        lastQuotes.MarkReady();
+        var source = new SimulatedPriceSource(new PriceSimulator(), TimeSpan.FromMilliseconds(50), lastQuotes, failureRate: 1);
+        var (pollers, publisher, status) = Create(source, lastQuotes);
+        await using var _ = pollers;
+
+        pollers.Reconcile(new HashSet<string> { "VALE3" });
+
+        await Eventually(() => status.Get("VALE3")?.Status == AssetStatuses.Failing);
+        Assert.Contains("simulated failure for VALE3", status.Get("VALE3")!.LastError);
+        Assert.Empty(publisher.Quotes);
+    }
+
+    [Fact]
+    public async Task A_failure_rate_of_zero_never_fails()
+    {
+        var lastQuotes = new LastQuoteTracker();
+        lastQuotes.MarkReady();
+        var source = new SimulatedPriceSource(new PriceSimulator(), TimeSpan.FromSeconds(5), lastQuotes, failureRate: 0, random: () => 0);
+        for (var i = 0; i < 50; i++) await source.GetPriceAsync("PETR4", default);
+    }
 }

@@ -35,6 +35,14 @@ public static class AlertEndpoints
             return Results.Ok(new AlertPage(rows.Select(AlertResponse.From).ToList(), p, size, total));
         });
 
+        // All of the user's unread alerts, not only those on one page (the dashboard badge).
+        group.MapGet("/unread-count", async (ClaimsPrincipal user, AppDbContext db, CancellationToken ct) =>
+        {
+            var userId = UserId(user);
+            var count = await db.Alerts.CountAsync(a => a.UserId == userId && a.ReadAt == null, ct);
+            return Results.Ok(new UnreadCount(count));
+        });
+
         // Idempotent: marking an alert already read keeps its first read time.
         group.MapPost("/{alertId}/read", async (string alertId, ClaimsPrincipal user, AppDbContext db, CancellationToken ct) =>
         {

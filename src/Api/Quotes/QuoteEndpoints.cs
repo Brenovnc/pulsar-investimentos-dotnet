@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Api.Data;
+using Api.Realtime;
 using Api.Subscriptions;
 using Microsoft.EntityFrameworkCore;
 using Shared;
@@ -9,6 +10,7 @@ using Shared.Quotes;
 namespace Api.Quotes;
 
 public record SimulateQuoteRequest(string? Asset, decimal? Price);
+public record RecentQuotesResponse(string Asset, IReadOnlyList<RecentPrice> Prices);
 
 public static class QuoteEndpoints
 {
@@ -26,6 +28,13 @@ public static class QuoteEndpoints
         {
             var assets = await MonitoredAssets.ForUserAsync(db, user.FindFirstValue(ClaimTypes.NameIdentifier)!, ct);
             return assets.Select(tracker.Get).OfType<Quote>().ToList();
+        });
+
+        // Recent prices of each monitored asset (oldest first), for the small charts of the pattern cards.
+        group.MapGet("/recent", async (ClaimsPrincipal user, AppDbContext db, RecentQuotes recent, CancellationToken ct) =>
+        {
+            var assets = await MonitoredAssets.ForUserAsync(db, user.FindFirstValue(ClaimTypes.NameIdentifier)!, ct);
+            return assets.Select(a => new RecentQuotesResponse(a, recent.Get(a))).ToList();
         });
 
         // "Simular cotação": publishes a manual quote that goes through the same pipeline as real ones.
