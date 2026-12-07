@@ -23,9 +23,10 @@ export const sessionInterceptor: HttpInterceptorFn = (req, next) => {
 export const authGuard: CanActivateFn = async () => {
   const auth = inject(AuthService);
   const router = inject(Router);
+  const config = inject(ConfigService); // inject() only works before the first await
   await auth.init();
   if (!auth.user()) return router.createUrlTree(['/entrar']);
-  await inject(ConfigService).init(); // the shell and the pages already know what to show
+  await config.init(); // the shell and the pages already know what to show
   return true;
 };
 

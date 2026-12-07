@@ -2,18 +2,29 @@
 
 Sistema distribuído reativo, orientado a eventos sobre Apache Pulsar, que avisa cada usuário quando ativos da B3 atendem às regras dele: um alvo de preço (ex.: PETR4 subir até R$ 40) ou um padrão temporal (ex.: VALE3 com 3 quedas seguidas). Os alertas chegam na tela em tempo real e por e-mail.
 
+[![CI](https://github.com/Brenovnc/pulsar-investimentos-dotnet/actions/workflows/ci.yml/badge.svg)](https://github.com/Brenovnc/pulsar-investimentos-dotnet/actions/workflows/ci.yml)
+
+![Painel com os alvos de preço, os padrões temporais, as cotações ao vivo e os alertas recebidos](docs/img/painel.png)
+
+**Stack:** C# / .NET 10 · ASP.NET Core · Angular 22 · Apache Pulsar · PostgreSQL · SignalR · Docker
+
 ## Como funciona
 
-```text
-navegador ──► nginx ──► API (contas, assinaturas, SignalR) ──► Postgres
-                          │  publica o que deve ser monitorado
-                          ▼
-          ┌──────────── Apache Pulsar ────────────┐
- ingestor ─► raw-opportunities ─► Function (1 por assinatura de preço) ─► alerts-price ─┐
- (cotações)                    └► cep-worker (padrões) ──────────────► alerts-cep ──────┤
-          └───────────────────────────────────────┘                                     │
-                          API (grava, avisa a tela) ◄───────────────────────────────────┤
-                          notifier (e-mail, conforme a preferência) ◄───────────────────┘
+```mermaid
+flowchart LR
+    browser[Navegador] --> nginx[nginx] --> api[API]
+    api --> db[(Postgres)]
+    api -- "desired-assets<br/>cep-subscriptions" --> pulsar{{Apache Pulsar}}
+    api -. "implanta Functions" .-> fn
+    ingestor[Ingestor] -- raw-opportunities --> pulsar
+    pulsar --> fn["Function<br/>(1 por alvo de preço)"]
+    pulsar --> cep[cep-worker]
+    fn -- alerts-price --> pulsar
+    cep -- alerts-cep --> pulsar
+    pulsar -- alertas --> api
+    pulsar -- alertas --> notifier[notifier]
+    api -- SignalR --> browser
+    notifier --> mail[E-mail]
 ```
 
 1. O usuário cria assinaturas na interface (Angular); a API grava no Postgres e publica nos tópicos `desired-assets` e `cep-subscriptions`. Para cada alvo de preço, ela também implanta uma Pulsar Function.
@@ -55,7 +66,17 @@ Só essas duas portas ficam expostas; Pulsar, Postgres e API ficam na rede inter
 - **Retenção explícita.** A API define a política de cada tópico ao subir (valores configuráveis, tabela em [docs/REFERENCIA.md](docs/REFERENCIA.md#tópicos-retenção-e-compactação)). O principal: `raw-opportunities` guarda 3 dias, para o preço anterior sobreviver ao fim de semana com a brapi (sem isso, um cruzamento entre o fechamento de sexta e a abertura de segunda se perderia); os compactados não expiram; status e logs guardam 60 min.
 - **Uma Function por assinatura de preço.** É a vitrine do modelo de Functions do Pulsar: cada alvo tem a sua, implantada e removida pela Admin REST API. O custo é real: cada Function é um processo Python no Pulsar (dezenas de MB) e recebe todas as cotações, descartando as de outros ativos. Serve bem para dezenas de assinaturas; com milhares, o caminho seria uma Function por ativo ou um worker único.
 - **Key_Shared no worker de padrões.** O cep-worker consome `raw-opportunities` com assinatura Key_Shared e chave = ativo: todas as cotações de um ativo vão, em ordem, para a mesma instância, então dá para rodar várias (`docker compose up -d --scale cep-worker=2`).
+- **Compactação de `raw-opportunities`.** O mesmo tópico serve de fluxo (as Functions e o cep-worker leem todas as cotações, em ordem) e de último valor por ativo (o ingestor e a API o releem com leitura compactada ao subir). Medido com 3 dias de cotações simuladas, a releitura ao subir caiu de 207.360 mensagens e ~24 s para 4 mensagens e ~3,5 s. Detalhes em [docs/REFERENCIA.md](docs/REFERENCIA.md#tópicos-retenção-e-compactação).
 - **Falhas.** Novas tentativas com espera crescente (Polly) na fonte de preços e na Admin API, reconexão automática do cliente Pulsar e do SignalR; o ingestor publica o próprio estado em `system-status` e a interface mostra cotações atrasadas.
+
+## Limitações conhecidas
+
+- **Um ingestor por vez.** Duas instâncias consultariam cada ativo em duplicidade.
+- **Uma instância da API.** O SignalR roda sem backplane, então os alertas ao vivo só chegam ao navegador conectado à instância que os recebeu.
+- **Histórico do cep-worker só em memória.** Depois de reiniciar, ou se o Key_Shared redistribuir os ativos entre instâncias, o padrão só volta a valer com novas cotações.
+- **"Simular cotação" afeta todos os usuários do ativo.** Por isso só existe no modo local.
+- **Feriados da B3 são ignorados no modo brapi.** O ingestor consulta em dias úteis, dentro do horário do pregão.
+- **Custo de uma Function por assinatura.** Cada uma é um processo no Pulsar; o limite por usuário (10 alvos de preço) mantém o total sob controle.
 
 ## Testes
 
@@ -69,19 +90,19 @@ Com a pilha no ar, testes de ponta a ponta: `./scripts/e2e.ps1` (assinaturas, cr
 
 ## Créditos
 
-Este projeto evolui um trabalho acadêmico desenvolvido em grupo na disciplina de Sistemas Distribuídos da UNIFEI (2026): [pdrVenancio/pulsar-investimentos](https://github.com/pdrVenancio/pulsar-investimentos).
+Este projeto evolui um trabalho acadêmico desenvolvido em grupo na disciplina de Sistemas Distribuídos da UNIFEI (2026): [pdrVenancio/pulsar-investimentos](https://github.com/pdrVenancio/pulsar-investimentos). Participei do projeto original na arquitetura orientada a eventos, no desenho dos tópicos e na implementação.
 
 **O que foi reescrito nesta versão:**
 
 | Original (Python e React) | Esta versão |
 |---|---|
-| API FastAPI sem banco; estado em memória e nos tópicos | API ASP.NET Core 10 com Postgres (EF Core), contas com ASP.NET Identity (cookie + CSRF) e confirmação de e-mail |
-| Ingestor com yFinance | Ingestor .NET com fonte simulada (padrão) ou brapi, uma rotina por ativo, estado de saúde em `system-status` |
+| API FastAPI com SQLite (usuários, sessões por token e assinaturas) e senhas com PBKDF2; sem confirmação de e-mail | API ASP.NET Core 10 com Postgres (EF Core), contas com ASP.NET Identity (cookie + CSRF) e confirmação de e-mail |
+| Ingestor Python com yFinance (uma rotina por ativo, consulta a cada 60 s) | Ingestor .NET com fonte simulada (padrão) ou brapi, a mesma rotina compartilhada por ativo, estado de saúde em `system-status` |
 | Um tópico de alertas por cliente (`alerts-{client_id}`) | Dois tópicos (`alerts-price`, `alerts-cep`) com `user_id` na mensagem, `alert_id` determinístico e consumidores idempotentes |
 | Alerta em toda cotação que satisfaz a regra | Alerta só no cruzamento do alvo |
 | Worker de padrões em Python (pasta `cep_flink`), máquina de estados em memória | cep-worker em .NET com regras puras e testadas, Key_Shared por ativo e estado reconstruído dos tópicos compactados |
 | Sem notificação fora da tela | Notifier com e-mails imediato, por hora ou diário |
-| Frontend React | Angular 22 com alertas e preços ao vivo por SignalR |
-| Compose único | Compose para uma máquina e três arquivos para até três máquinas, com testes automatizados |
+| Frontend React, ligado direto ao WebSocket do Pulsar no navegador | Angular 22 com alertas e preços ao vivo por SignalR; o navegador nunca fala com o Pulsar |
+| Compose para uma máquina e três arquivos para até três máquinas | Mesma divisão, com testes automatizados (inclusive o deploy em três máquinas simulado) |
 
 A Pulsar Function continua em Python, como no original.
