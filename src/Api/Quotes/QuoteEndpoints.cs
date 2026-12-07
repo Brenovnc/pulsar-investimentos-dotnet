@@ -20,6 +20,14 @@ public static class QuoteEndpoints
     {
         var group = app.MapGroup("/api/quotes").RequireAuthorization();
 
+        // Last known quote of each asset the user monitors (assets without any quote yet are left out), to fill the
+        // screen before the first live price arrives over SignalR.
+        group.MapGet("/latest", async (ClaimsPrincipal user, AppDbContext db, LastQuoteTracker tracker, CancellationToken ct) =>
+        {
+            var assets = await MonitoredAssets.ForUserAsync(db, user.FindFirstValue(ClaimTypes.NameIdentifier)!, ct);
+            return assets.Select(tracker.Get).OfType<Quote>().ToList();
+        });
+
         // "Simular cotação": publishes a manual quote that goes through the same pipeline as real ones.
         group.MapPost("/simulate", async (SimulateQuoteRequest req, ClaimsPrincipal user, AppDbContext db,
             IQuotePublisher publisher, CancellationToken ct) =>

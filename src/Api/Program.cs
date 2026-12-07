@@ -1,9 +1,11 @@
 using System.Security.Claims;
 using System.Threading.RateLimiting;
+using Api.Alerts;
 using Api.Auth;
 using Api.Data;
 using Api.Pulsar;
 using Api.Quotes;
+using Api.Realtime;
 using Api.Subscriptions;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
@@ -41,6 +43,15 @@ builder.Services.AddSingleton<DesiredAssetsReconciler>();
 builder.Services.AddSingleton<ICepSubscriptionsPublisher, PulsarCepSubscriptionsPublisher>();
 builder.Services.AddSingleton<CepSubscriptionsReconciler>();
 builder.Services.AddHostedService<PulsarStartup>();
+
+// Real time: alerts (stored, then pushed to the owner), live prices per asset group and price-source status.
+builder.Services.AddSignalR();
+builder.Services.AddSingleton<MarketConnections>();
+builder.Services.AddSingleton<SystemStatusBoard>();
+builder.Services.AddSingleton<AlertStore>();
+builder.Services.AddHostedService<AlertConsumer>();
+builder.Services.AddHostedService<LivePriceRelay>();
+builder.Services.AddHostedService<SystemStatusRelay>();
 
 builder.Services.AddDbContext<AppDbContext>(o =>
     o.UseNpgsql(builder.Configuration.GetConnectionString("Default")));
@@ -118,6 +129,7 @@ if (app.Configuration.GetValue<bool>("APPLY_MIGRATIONS"))
     await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.MigrateAsync();
 }
 
+app.UseHubOriginCheck();
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter(); // after authentication: the simulate-quote limit is per user
@@ -127,6 +139,8 @@ app.MapHealthChecks("/health");
 app.MapAuthEndpoints();
 app.MapSubscriptionEndpoints();
 app.MapQuoteEndpoints();
+app.MapAlertEndpoints();
+app.MapHub<MarketHub>(MarketHub.Path);
 
 app.Run();
 

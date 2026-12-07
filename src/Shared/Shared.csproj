@@ -8,6 +8,8 @@
 
   <ItemGroup>
     <PackageReference Include="DotPulsar" Version="5.3.4" />
+    <!-- DotPulsar finds it at runtime: the Pulsar Functions (Python) send LZ4-compressed messages to alerts-price. -->
+    <PackageReference Include="K4os.Compression.LZ4" Version="1.3.8" />
     <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.*" />
     <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="10.0.*" />
   </ItemGroup>

@@ -5,19 +5,242 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Pulsar Investimentos</title>
   <style>
-    body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 4rem auto; padding: 0 1rem; color: #1f2937; }
-    .ok { color: #047857; } .erro { color: #b91c1c; }
+    body { font-family: system-ui, sans-serif; max-width: 62rem; margin: 2rem auto; padding: 0 1rem; color: #1f2937; }
+    section { border: 1px solid #e5e7eb; border-radius: .5rem; padding: .75rem 1rem; margin: 1rem 0; }
+    h2 { font-size: 1.05rem; margin: .25rem 0 .75rem; }
+    input, select, button { font: inherit; padding: .2rem .4rem; }
+    input { width: 8rem; }
+    form { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin: .4rem 0; }
+    table { border-collapse: collapse; width: 100%; font-size: .9rem; }
+    td, th { text-align: left; padding: .2rem .4rem; border-bottom: 1px solid #f3f4f6; }
+    #events { max-height: 22rem; overflow: auto; font: .8rem ui-monospace, monospace; margin: 0; padding: 0; list-style: none; }
+    #events li { padding: .15rem 0; border-bottom: 1px solid #f3f4f6; white-space: pre-wrap; word-break: break-all; }
+    .ok { color: #047857; } .erro { color: #b91c1c; } .aviso { color: #b45309; } .mudo { color: #6b7280; }
+    .tag { display: inline-block; min-width: 6.5rem; font-weight: 600; }
+    .lido { color: #9ca3af; }
   </style>
 </head>
 <body>
   <h1>Pulsar Investimentos</h1>
-  <p>Interface provisória. O aplicativo Angular chega na Fase 6.</p>
-  <p>API: <strong id="api">verificando…</strong></p>
+  <p class="mudo">Interface provisória para testar a API. O aplicativo Angular chega na Fase 6.</p>
+  <p>API: <strong id="api">verificando…</strong> · Tempo real: <strong id="hub" class="mudo">desconectado</strong></p>
+
+  <section>
+    <h2>Conta</h2>
+    <div id="logged-out">
+      <form id="auth-form">
+        <input id="email" type="email" placeholder="e-mail" required style="width:14rem">
+        <input id="password" type="password" placeholder="senha (8+)" required>
+        <button type="submit" data-action="login">Entrar</button>
+        <button type="submit" data-action="register">Criar conta</button>
+      </form>
+    </div>
+    <div id="logged-in" hidden>Conectado como <strong id="me"></strong> <button id="logout">Sair</button></div>
+    <div id="auth-msg" class="erro"></div>
+  </section>
+
+  <div id="app" hidden>
+    <section>
+      <h2>Assinaturas</h2>
+      <form id="price-form">
+        Preço: <input name="asset" placeholder="PETR4" required>
+        <select name="rule"><option value="gte">sobe até (≥)</option><option value="lte">cai até (≤)</option></select>
+        <input name="targetPrice" type="number" step="0.01" placeholder="alvo" required>
+        <button>Criar</button>
+      </form>
+      <form id="pattern-form">
+        Padrão: <input name="asset" placeholder="PETR4" required>
+        <select name="pattern">
+          <option value="consecutive_drops">quedas seguidas</option>
+          <option value="consecutive_rises">altas seguidas</option>
+          <option value="percent_drop">queda % na janela</option>
+        </select>
+        <input name="count" type="number" placeholder="quantas (2-20)">
+        <input name="pct" type="number" step="0.01" placeholder="% (percent)">
+        <input name="windowSecs" type="number" placeholder="janela (s)">
+        <button>Criar</button>
+      </form>
+      <div id="sub-msg" class="erro"></div>
+      <table><tbody id="subs"></tbody></table>
+    </section>
+
+    <section>
+      <h2>Simular cotação</h2>
+      <form id="simulate-form">
+        <input name="asset" placeholder="PETR4" required>
+        <input name="price" type="number" step="0.01" placeholder="preço" required>
+        <button>Enviar</button>
+        <span id="sim-msg"></span>
+      </form>
+    </section>
+
+    <section>
+      <h2>Preços e fonte de dados</h2>
+      <table>
+        <thead><tr><th>Ativo</th><th>Preço</th><th>Anterior</th><th>Cotação de</th><th>Fonte</th><th>Status da fonte</th></tr></thead>
+        <tbody id="prices"></tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>Histórico de alertas</h2>
+      <table><tbody id="alerts"></tbody></table>
+      <p><button id="alerts-more" hidden>Carregar mais</button></p>
+    </section>
+
+    <section>
+      <h2>Eventos recebidos (SignalR) <button id="clear-events" style="font-size:.8rem">Limpar</button></h2>
+      <ul id="events"></ul>
+    </section>
+  </div>
+
+  <script src="/signalr.min.js"></script>
   <script>
+    const $ = id => document.getElementById(id);
+    const fmtTime = t => t ? new Date(t).toLocaleTimeString('pt-BR') : '–';
+    const fmtPrice = p => p == null ? '–' : Number(p).toLocaleString('pt-BR', { minimumFractionDigits: 2 });
+    function el(tag, text, cls) { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
+    function row(...cells) { const tr = el('tr'); for (const c of cells) { const td = el('td'); c instanceof Node ? td.append(c) : td.textContent = c ?? ''; tr.append(td); } return tr; }
+    function button(text, onClick) { const b = el('button', text); b.onclick = onClick; return b; }
+
+    // The CSRF token is in a JS-readable cookie that the API rotates on login/logout.
+    const csrf = () => decodeURIComponent((document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]*)/) || [])[1] || '');
+    async function api(method, url, body) {
+      const res = await fetch(url, {
+        method, headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': csrf() },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      const data = res.status === 204 ? null : await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.errors ? Object.values(data.errors).flat().join(' ') : data?.title || res.status);
+      return data;
+    }
+    const formData = f => Object.fromEntries([...new FormData(f)].filter(([, v]) => v !== ''));
+
+    // ---- Live state: last quote and source status per asset ----
+    const quotes = {}, statuses = {};
+    const newer = (a, b) => !a || new Date(b.timestamp) >= new Date(a.timestamp);
+    function renderPrices() {
+      const tbody = $('prices'); tbody.replaceChildren();
+      for (const asset of [...new Set([...Object.keys(quotes), ...Object.keys(statuses)])].sort()) {
+        const q = quotes[asset] || {}, s = statuses[asset];
+        const st = el('span', s ? s.status + (s.lastError ? ` (${s.lastError})` : '') : '–',
+          s?.status === 'ok' ? 'ok' : s?.status === 'failing' ? 'erro' : 'aviso');
+        tbody.append(row(asset, fmtPrice(q.price), fmtPrice(q.previousPrice), fmtTime(q.timestamp), q.source, st));
+      }
+    }
+
+    // ---- Events list ----
+    function logEvent(kind, data, cls) {
+      const li = el('li');
+      li.append(el('span', `${new Date().toLocaleTimeString('pt-BR')} ${kind}`, 'tag ' + (cls || '')), ' ', JSON.stringify(data));
+      $('events').prepend(li);
+      while ($('events').children.length > 200) $('events').lastChild.remove();
+    }
+    $('clear-events').onclick = () => $('events').replaceChildren();
+
+    // ---- Alert history ----
+    let alertPage = 0;
+    function describe(a) {
+      const d = a.details;
+      return a.kind === 'price'
+        ? `${a.asset} ${d.rule === 'gte' ? 'subiu até' : 'caiu até'} ${fmtPrice(d.targetPrice)}: ${fmtPrice(d.previousPrice)} → ${fmtPrice(a.price)}`
+        : `${a.asset} ${d.pattern}${d.count ? ' ×' + d.count : ''}${d.dropPct != null ? ` (−${d.dropPct}% em ${d.windowSecs}s)` : ''}: ${(d.prices || []).map(fmtPrice).join(' → ')}`;
+    }
+    function alertRow(a) {
+      const tr = row(fmtTime(a.receivedAt), a.kind === 'price' ? 'preço' : 'padrão', describe(a), a.source,
+        a.readAt ? 'lido' : button('Marcar como lido', async () => { await api('POST', `/api/alerts/${a.id}/read`); a.readAt = new Date().toISOString(); tr.replaceWith(alertRow(a)); }));
+      if (a.readAt) tr.className = 'lido';
+      return tr;
+    }
+    async function loadAlerts(more) {
+      alertPage = more ? alertPage + 1 : 1;
+      const page = await api('GET', `/api/alerts?page=${alertPage}&pageSize=10`);
+      if (!more) $('alerts').replaceChildren();
+      page.items.forEach(a => $('alerts').append(alertRow(a)));
+      $('alerts-more').hidden = page.page * page.pageSize >= page.total;
+    }
+    $('alerts-more').onclick = () => loadAlerts(true);
+
+    // ---- Subscriptions ----
+    async function loadSubs() {
+      const [prices, patterns] = await Promise.all([api('GET', '/api/subscriptions/price'), api('GET', '/api/subscriptions/pattern')]);
+      const tbody = $('subs'); tbody.replaceChildren();
+      for (const s of prices)
+        tbody.append(row(s.asset, `preço ${s.rule === 'gte' ? '≥' : '≤'} ${fmtPrice(s.targetPrice)}`,
+          button('Remover', async () => { await api('DELETE', `/api/subscriptions/price/${s.id}`); loadSubs(); })));
+      for (const s of patterns)
+        tbody.append(row(s.asset, `${s.pattern} ${s.count ?? ''}${s.pct != null ? s.pct + '% / ' + s.windowSecs + 's' : ''}`,
+          button('Remover', async () => { await api('DELETE', `/api/subscriptions/pattern/${s.id}`); loadSubs(); })));
+    }
+    async function createSub(e, url) {
+      e.preventDefault(); $('sub-msg').textContent = '';
+      const body = formData(e.target);
+      for (const k of ['targetPrice', 'count', 'pct', 'windowSecs']) if (k in body) body[k] = Number(body[k]);
+      try { await api('POST', url, body); e.target.reset(); await loadSubs(); } catch (err) { $('sub-msg').textContent = err.message; }
+    }
+    $('price-form').onsubmit = e => createSub(e, '/api/subscriptions/price');
+    $('pattern-form').onsubmit = e => createSub(e, '/api/subscriptions/pattern');
+
+    $('simulate-form').onsubmit = async e => {
+      e.preventDefault();
+      const body = formData(e.target); body.price = Number(body.price);
+      try { await api('POST', '/api/quotes/simulate', body); $('sim-msg').textContent = 'enviada'; $('sim-msg').className = 'ok'; }
+      catch (err) { $('sim-msg').textContent = err.message; $('sim-msg').className = 'erro'; }
+    };
+
+    // ---- SignalR ----
+    let connection = null;
+    function setHub(text, cls) { $('hub').textContent = text; $('hub').className = cls; }
+    function connect() {
+      connection = new signalR.HubConnectionBuilder()
+        .withUrl('/hubs/market')
+        // Retries forever, waiting longer each time (0 s, 1 s, 2 s, 4 s… up to 30 s).
+        .withAutomaticReconnect({ nextRetryDelayInMilliseconds: ctx => Math.min(30000, ctx.previousRetryCount === 0 ? 0 : 1000 * 2 ** (ctx.previousRetryCount - 1)) })
+        .build();
+      connection.on('alert', a => { logEvent('alerta', a, 'ok'); $('alerts').prepend(alertRow(a)); });
+      connection.on('price', q => { logEvent('preço', q); if (newer(quotes[q.asset], q)) { quotes[q.asset] = q; renderPrices(); } });
+      connection.on('systemStatus', s => { logEvent('status', s, 'mudo'); if (newer(statuses[s.asset], s)) { statuses[s.asset] = s; renderPrices(); } });
+      // "ready" comes after the asset groups were joined, also after a reconnection: (re)load the starting data now.
+      connection.on('ready', async r => {
+        logEvent('pronto', r, 'mudo');
+        for (const q of await api('GET', '/api/quotes/latest')) if (newer(quotes[q.asset], q)) quotes[q.asset] = q;
+        renderPrices(); loadAlerts();
+      });
+      connection.onreconnecting(() => setHub('reconectando…', 'aviso'));
+      connection.onreconnected(() => setHub('conectado', 'ok'));
+      connection.onclose(() => setHub('desconectado', 'mudo'));
+      start();
+    }
+    async function start() {
+      try { await connection.start(); setHub('conectado', 'ok'); }
+      catch { setHub('falhou; tentando de novo…', 'erro'); setTimeout(() => connection?.state === 'Disconnected' && start(), 5000); }
+    }
+
+    // ---- Session ----
+    async function signedIn(me) {
+      $('me').textContent = me.email; $('logged-out').hidden = true; $('logged-in').hidden = false; $('app').hidden = false;
+      await loadSubs();
+      connect();
+    }
+    $('auth-form').onsubmit = async e => {
+      e.preventDefault(); $('auth-msg').textContent = '';
+      const action = e.submitter.dataset.action;
+      try {
+        const res = await api('POST', `/api/auth/${action}`, { email: $('email').value, password: $('password').value });
+        res.id ? signedIn(res) : $('auth-msg').textContent = res.message; // 202: e-mail confirmation required
+      }
+      catch (err) { $('auth-msg').textContent = err.message; }
+    };
+    $('logout').onclick = async () => {
+      const c = connection; connection = null; await c?.stop();
+      await api('POST', '/api/auth/logout');
+      location.reload();
+    };
+
     fetch('/api/auth/csrf')
-      .then(r => { if (!r.ok) throw new Error(r.status); return r; })
-      .then(() => { const e = document.getElementById('api'); e.textContent = 'online (proxy nginx funcionando)'; e.className = 'ok'; })
-      .catch(() => { const e = document.getElementById('api'); e.textContent = 'indisponível'; e.className = 'erro'; });
+      .then(r => { if (!r.ok) throw new Error(r.status); $('api').textContent = 'online'; $('api').className = 'ok'; return fetch('/api/auth/me'); })
+      .then(r => r.ok ? r.json().then(signedIn) : null)
+      .catch(() => { $('api').textContent = 'indisponível'; $('api').className = 'erro'; });
   </script>
 </body>
 </html>

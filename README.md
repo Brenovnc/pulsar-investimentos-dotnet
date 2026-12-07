@@ -71,6 +71,28 @@ O Pulsar entrega pelo menos uma vez, então uma cotação pode ser processada de
 
 Formato base dos alertas (JSON, snake_case): `alert_id`, `user_id`, `subscription_id`, `asset`, `price`, `quote_id`, `timestamp` (da cotação), `source` (da cotação). `alerts-price` acrescenta `rule`, `target_price` e `previous_price`. `alerts-cep` acrescenta `pattern`, `count`, `pct`, `window_secs`, `prices` (os preços que formaram o padrão) e `drop_pct`.
 
+## Tempo real (SignalR)
+
+O navegador nunca fala com o Pulsar: a API consome os tópicos e repassa pelo hub SignalR `/hubs/market`, autenticado pelo mesmo cookie de sessão. O hub só aceita conexões cuja origem (`Origin`) seja o próprio endereço da página.
+
+| Tópico | Assinatura da API no Pulsar | O que a API faz |
+|---|---|---|
+| `alerts-price`, `alerts-cep` | `api`, durável, Failover, desde o início | Grava o alerta no Postgres (restrição única em `alert_id`; repetido é ignorado e não é reenviado), confirma a mensagem no Pulsar só depois de gravar e envia o evento `alert` apenas às conexões do dono. Um alerta cuja assinatura não existe mais para aquele usuário é descartado |
+| `raw-opportunities` | Leitor a partir da mensagem mais nova | Evento `price` para o grupo do ativo (os usuários que o monitoram) |
+| `system-status` | Leitor desde o início da retenção | Evento `systemStatus` para o grupo do ativo, como o preço (mandar a todos revelaria quais ativos os outros usuários monitoram); ao entrar no grupo de um ativo (ao conectar ou ao assinar), a conexão recebe também o último estado dele. O ingestor só publica estado por ativo, então não há status global |
+
+**Grupos:** ao conectar, a conexão entra no grupo de cada ativo que o usuário monitora; ao criar ou remover uma assinatura, todas as conexões abertas dele entram ou saem do grupo na hora. Depois disso o hub envia `ready` (`{ assets }`): a partir daí nada se perde, e é o momento de o cliente carregar os dados iniciais. O cliente reconecta sozinho (espera crescente) e recebe `ready` de novo a cada reconexão.
+
+**Endpoints:**
+
+| Método e rota | Descrição |
+|---|---|
+| `GET /api/alerts?page=1&pageSize=20&subscriptionId=` | Histórico de alertas do usuário, do mais novo para o mais antigo (`pageSize` até 100), opcionalmente de uma assinatura. Resposta: `{ items, page, pageSize, total }` |
+| `POST /api/alerts/{id}/read` | Marca como lido (idempotente; mantém a primeira data de leitura) |
+| `GET /api/quotes/latest` | Última cotação conhecida de cada ativo monitorado, para preencher a tela antes do primeiro evento ao vivo |
+
+**Uma instância da API:** o SignalR roda sem backplane, então cada navegador precisa estar conectado à instância que consome os alertas. A assinatura Failover deixa uma segunda instância apenas de reserva.
+
 ## Tópicos: retenção e compactação
 
 A API aplica estas políticas (por tópico, via Admin REST) ao subir, sempre com os mesmos valores (idempotente), e tenta de novo, com espera crescente, enquanto o Pulsar não responde. Cada política aplicada aparece no log da API (`Topic raw-opportunities: retention and TTL 4320 min`). Nenhum tópico é apagado por inatividade.

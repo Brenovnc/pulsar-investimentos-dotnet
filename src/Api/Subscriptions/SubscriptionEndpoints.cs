@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Api.Data;
 using Api.Pulsar;
+using Api.Realtime;
 using Microsoft.EntityFrameworkCore;
 
 namespace Api.Subscriptions;
@@ -25,7 +26,7 @@ public static class SubscriptionEndpoints
 
         // A rule already satisfied at creation does not fire: the Function only reacts to crossings.
         group.MapPost("/price", async (CreatePriceSubscriptionRequest req, ClaimsPrincipal user, AppDbContext db,
-            IDesiredAssetsPublisher desiredAssets, IPriceFunctions functions, ILoggerFactory loggers, CancellationToken ct) =>
+            IDesiredAssetsPublisher desiredAssets, IPriceFunctions functions, MarketConnections connections, ILoggerFactory loggers, CancellationToken ct) =>
         {
             var errors = SubscriptionValidator.Validate(req);
             if (errors.Count > 0) return Results.ValidationProblem(errors);
@@ -44,6 +45,7 @@ public static class SubscriptionEndpoints
             };
             db.PriceSubscriptions.Add(sub);
             await db.SaveChangesAsync(ct);
+            await connections.SyncUserAsync(sub.UserId, ct);
 
             var log = Logger(loggers);
             await TryBrokerAsync(t => functions.DeployAsync(sub, t), DeployTimeout, "deploy the Function", id, log, ct);
@@ -52,7 +54,7 @@ public static class SubscriptionEndpoints
         });
 
         group.MapDelete("/price/{id:guid}", async (Guid id, ClaimsPrincipal user, AppDbContext db,
-            IDesiredAssetsPublisher desiredAssets, IPriceFunctions functions, ILoggerFactory loggers, CancellationToken ct) =>
+            IDesiredAssetsPublisher desiredAssets, IPriceFunctions functions, MarketConnections connections, ILoggerFactory loggers, CancellationToken ct) =>
         {
             var functionName = await db.PriceSubscriptions
                 .Where(s => s.Id == id && s.UserId == UserId(user))
@@ -60,6 +62,7 @@ public static class SubscriptionEndpoints
                 .FirstOrDefaultAsync(ct);
             if (functionName is null) return Results.NotFound();
             if (await db.PriceSubscriptions.Where(s => s.Id == id).ExecuteDeleteAsync(ct) == 0) return Results.NotFound();
+            await connections.SyncUserAsync(UserId(user), ct);
 
             var log = Logger(loggers);
             await TryBrokerAsync(t => functions.RemoveAsync(functionName, t), DeployTimeout, "delete the Function", id, log, ct);
@@ -75,7 +78,7 @@ public static class SubscriptionEndpoints
                 .ToListAsync(ct));
 
         group.MapPost("/pattern", async (CreatePatternSubscriptionRequest req, ClaimsPrincipal user, AppDbContext db,
-            IDesiredAssetsPublisher desiredAssets, ICepSubscriptionsPublisher cepSubscriptions, ILoggerFactory loggers, CancellationToken ct) =>
+            IDesiredAssetsPublisher desiredAssets, ICepSubscriptionsPublisher cepSubscriptions, MarketConnections connections, ILoggerFactory loggers, CancellationToken ct) =>
         {
             var errors = SubscriptionValidator.Validate(req);
             if (errors.Count > 0) return Results.ValidationProblem(errors);
@@ -93,6 +96,7 @@ public static class SubscriptionEndpoints
             };
             db.PatternSubscriptions.Add(sub);
             await db.SaveChangesAsync(ct);
+            await connections.SyncUserAsync(sub.UserId, ct);
 
             var log = Logger(loggers);
             await TryBrokerAsync(t => cepSubscriptions.PublishAsync(CepSubscriptionMessages.From(sub), t), PublishTimeout, "publish to cep-subscriptions", sub.Id, log, ct);
@@ -101,12 +105,13 @@ public static class SubscriptionEndpoints
         });
 
         group.MapDelete("/pattern/{id:guid}", async (Guid id, ClaimsPrincipal user, AppDbContext db,
-            IDesiredAssetsPublisher desiredAssets, ICepSubscriptionsPublisher cepSubscriptions, ILoggerFactory loggers, CancellationToken ct) =>
+            IDesiredAssetsPublisher desiredAssets, ICepSubscriptionsPublisher cepSubscriptions, MarketConnections connections, ILoggerFactory loggers, CancellationToken ct) =>
         {
             var deleted = await db.PatternSubscriptions
                 .Where(s => s.Id == id && s.UserId == UserId(user))
                 .ExecuteDeleteAsync(ct);
             if (deleted == 0) return Results.NotFound();
+            await connections.SyncUserAsync(UserId(user), ct);
 
             var log = Logger(loggers);
             await TryBrokerAsync(t => cepSubscriptions.RemoveAsync(id.ToString(), t), PublishTimeout, "remove from cep-subscriptions", id, log, ct);

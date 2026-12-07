@@ -48,4 +48,12 @@ $r = Send-Json POST '/api/quotes/simulate' @{ asset = 'ITUB4'; price = 30 }
 # Default limit: 6 per minute and user; the four calls above (even the rejected one) already count.
 $codes = 1..3 | ForEach-Object { (Send-Json POST '/api/quotes/simulate' @{ asset = 'VALE3'; price = 76 }).Code }
 "3 more simulations (expect 202, 202, 429): $($codes -join ', ')"
+# The API stores alerts from alerts-price/alerts-cep (simulated quotes may also fire the pattern subscription).
+$priceAlerts = @()
+for ($i = 0; $i -lt 15 -and $priceAlerts.Count -eq 0; $i++) {
+    Start-Sleep -Seconds 1
+    $alerts = (Invoke-WebRequest -Uri "$BaseUrl/api/alerts" -WebSession $session -UseBasicParsing).Content | ConvertFrom-Json
+    $priceAlerts = @($alerts.items | Where-Object kind -eq 'price')
+}
+"alert history (expect the price alert 65 -> 75; a simulated quote in between can make a later one cross again):$($priceAlerts.Count) $(($priceAlerts | ConvertTo-Json -Compress -Depth 5))"
 "see the alert: docker compose exec pulsar bin/pulsar-client consume -s inspect -m NonDurable -p Earliest -n 0 persistent://public/default/alerts-price  (Ctrl+C to stop)"

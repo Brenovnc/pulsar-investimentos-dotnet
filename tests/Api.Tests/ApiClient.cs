@@ -1,5 +1,7 @@
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.AspNetCore.Mvc.Testing.Handlers;
 
 namespace Api.Tests;
 
@@ -7,10 +9,16 @@ namespace Api.Tests;
 public sealed class ApiClient
 {
     public HttpClient Http { get; }
+    /// <summary>The client's cookies, readable so the SignalR test client can send the same session.</summary>
+    public CookieContainer Cookies { get; } = new();
     private string? _csrf;
 
+    // No redirect handler: like CreateClient with AllowAutoRedirect = false.
     public ApiClient(ApiFactory factory) =>
-        Http = factory.CreateClient(new() { HandleCookies = true, AllowAutoRedirect = false });
+        Http = factory.CreateDefaultClient(new CookieContainerHandler(Cookies));
+
+    public async Task<string> UserIdAsync() =>
+        (await Http.GetFromJsonAsync<JsonElement>("/api/auth/me")).GetProperty("id").GetString()!;
 
     public async Task RefreshCsrfAsync()
     {
