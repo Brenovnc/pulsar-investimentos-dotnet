@@ -32,7 +32,7 @@ public sealed class AlertConsumer(IPulsarClient client, AlertStore store, IHubCo
         await using var consumer = client.NewConsumer()
             .Topic(topic)
             .SubscriptionName(SubscriptionName)
-            // One active consumer at a time; another API instance would wait as standby (see README: one API instance).
+            // One active consumer at a time; another API instance would wait as standby (see docs/REFERENCIA.md: one API instance).
             .SubscriptionType(SubscriptionType.Failover)
             // Durable and from the start: alerts sent while the API was down (within retention) are not lost.
             .InitialPosition(SubscriptionInitialPosition.Earliest)

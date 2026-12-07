@@ -13,7 +13,7 @@ x-dotnet-env: &pulsar-env
 x-db-env: &db-env
   ConnectionStrings__Default: Host=postgres;Port=5432;Database=${POSTGRES_DB:-pulsar_investimentos};Username=${POSTGRES_USER:-pulsar};Password=${POSTGRES_PASSWORD:-pulsar}
 
-# E-mail of the API (confirmation) and the notifier (alerts), see README: the local Mailpit unless SMTP_* is in .env.
+# E-mail of the API (confirmation) and the notifier (alerts), see docs/REFERENCIA.md: the local Mailpit unless SMTP_* is in .env.
 # APP_URL: address of the interface in the links of the e-mails.
 x-email-env: &email-env
   SMTP_HOST: ${SMTP_HOST:-mailpit}
@@ -24,7 +24,7 @@ x-email-env: &email-env
   SMTP_TLS: ${SMTP_TLS:-none}
   APP_URL: ${APP_URL:-http://localhost:${FRONTEND_PORT:-3000}}
 
-# Price source of the ingestor (see README). BRAPI_TOKEN only in .env.
+# Price source of the ingestor (see docs/REFERENCIA.md). BRAPI_TOKEN only in .env.
 x-ingestor-env: &ingestor-env
   PRICE_SOURCE: ${PRICE_SOURCE:-simulated}
   SIMULATED_INTERVAL_SECONDS: ${SIMULATED_INTERVAL_SECONDS:-5}
@@ -34,7 +34,7 @@ x-ingestor-env: &ingestor-env
   BRAPI_INTERVAL_SECONDS: ${BRAPI_INTERVAL_SECONDS:-300}
   BRAPI_MARKET_HOURS_ONLY: ${BRAPI_MARKET_HOURS_ONLY:-true}
 
-# Topic policies of the API (see README). No value here: each one is passed only if set in .env; otherwise the code default applies.
+# Topic policies of the API (see docs/REFERENCIA.md). No value here: each one is passed only if set in .env; otherwise the code default applies.
 x-topics-env: &topics-env
   PulsarTopics__RawOpportunitiesRetentionMinutes:
   PulsarTopics__RawOpportunitiesCompactionThresholdBytes:
@@ -111,6 +111,7 @@ services:
     environment:
       <<: [*pulsar-env, *topics-env, *db-env, *email-env]
       APPLY_MIGRATIONS: "true"
+      SEED_DEMO: ${SEED_DEMO:-true} # demo user and subscriptions (README); SEED_DEMO=false in .env turns it off
     depends_on:
       postgres:
         condition: service_healthy

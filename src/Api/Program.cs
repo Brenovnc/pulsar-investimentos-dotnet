@@ -141,6 +141,10 @@ if (app.Configuration.GetValue<bool>("APPLY_MIGRATIONS"))
 {
     using var scope = app.Services.CreateScope();
     await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.MigrateAsync();
+
+    // Before the background services start, so the first reconciliation already sees the demo subscriptions.
+    if (app.Configuration.GetValue<bool>("SEED_DEMO"))
+        await DemoSeed.EnsureAsync(scope.ServiceProvider, app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(nameof(DemoSeed)));
 }
 
 app.UseHubOriginCheck();

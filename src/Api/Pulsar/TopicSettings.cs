@@ -1,6 +1,6 @@
 namespace Api.Pulsar;
 
-/// <summary>Topic policies the API applies at startup (section "PulsarTopics"). Documented in the README.</summary>
+/// <summary>Topic policies the API applies at startup (section "PulsarTopics"). Documented in docs/REFERENCIA.md.</summary>
 public sealed class TopicSettings
 {
     public const string Section = "PulsarTopics";

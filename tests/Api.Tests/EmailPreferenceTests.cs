@@ -44,6 +44,21 @@ public class EmailPreferenceTests(PostgresFixture pg)
         Assert.Equal((false, EmailFrequency.Daily), (row.Enabled, row.Frequency));
     }
 
+    [Fact]
+    public async Task Preferences_belong_to_each_user()
+    {
+        var alice = await TestData.NewUserAsync(pg.Factory);
+        var bob = await TestData.NewUserAsync(pg.Factory);
+
+        await alice.SendAsync(HttpMethod.Put, Url, new { enabled = false, frequency = "daily" });
+
+        Assert.Equal((false, "daily"), await ReadAsync(await alice.GetAsync(Url)));
+        Assert.Equal((true, "immediate"), await ReadAsync(await bob.GetAsync(Url))); // bob still has the defaults
+
+        await bob.SendAsync(HttpMethod.Put, Url, new { enabled = true, frequency = "hourly" });
+        Assert.Equal((false, "daily"), await ReadAsync(await alice.GetAsync(Url)));
+    }
+
     [Theory]
     [InlineData("weekly", true)]
     [InlineData(null, true)]

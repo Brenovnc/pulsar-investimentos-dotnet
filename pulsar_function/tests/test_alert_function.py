@@ -58,6 +58,27 @@ def test_lte_fires_only_on_downward_crossing(previous, price, fires):
     assert (evaluate(config("lte"), quote(price, previous)) is not None) == fires
 
 
+@pytest.mark.parametrize("rule, prices, firing", [
+    # 39 -> 41 crosses; 42 stays above; 39 goes back below; 41 crosses again; 41 again is not a crossing
+    ("gte", [39, 41, 42, 39, 41, 41], [1, 4]),
+    ("lte", [41, 39, 38, 41, 39, 39], [1, 4]),
+    # touching the target exactly counts, and leaving and touching again fires again
+    ("gte", [40, 40.5, 40, 40.5], [1, 3]),
+])
+def test_the_same_subscription_fires_again_on_every_new_crossing(rule, prices, firing):
+    # The function keeps no state: each quote carries the previous price, as the ingestor sends it.
+    fired = [i for i in range(1, len(prices)) if evaluate(config(rule), quote(prices[i], prices[i - 1])) is not None]
+    assert fired == firing
+
+
+def test_each_crossing_gets_its_own_alert_id():
+    first = evaluate(config("gte"), {**quote(41, 40), "quote_id": "q1"})
+    second = evaluate(config("gte"), {**quote(41, 40), "quote_id": "q2"})
+    redelivered = evaluate(config("gte"), {**quote(41, 40), "quote_id": "q1"})
+    assert first["alert_id"] != second["alert_id"]
+    assert first["alert_id"] == redelivered["alert_id"]  # a redelivered quote: the same alert, discarded downstream
+
+
 @pytest.mark.parametrize("rule", ["gte", "lte"])
 def test_first_quote_without_previous_price_never_fires(rule):
     assert evaluate(config(rule), quote(40.5, None)) is None
