@@ -17,6 +17,13 @@ public static class PriceRules
     public const string Lte = "lte";
 }
 
+/// <summary>Kind of a stored alert or notification: from alerts-price or from alerts-cep.</summary>
+public static class AlertKinds
+{
+    public const string Price = "price";
+    public const string Pattern = "pattern";
+}
+
 public static class CepPatterns
 {
     public const string ConsecutiveDrops = "consecutive_drops";

@@ -1,6 +1,8 @@
-namespace Api.Realtime;
+using Microsoft.Extensions.Logging;
 
-internal static class PulsarLoop
+namespace Shared.Pulsar;
+
+public static class PulsarLoop
 {
     /// <summary>
     /// Runs <paramref name="body"/> until shutdown. DotPulsar reconnects by itself; this covers a consumer or reader

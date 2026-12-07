@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Shared.Email;
 using Shared.Quotes;
 using Testcontainers.PostgreSql;
 using Testcontainers.Pulsar;
@@ -75,6 +76,7 @@ public sealed class ApiFactory(
     public FakeQuotePublisher Quotes { get; } = new();
     public FakeCepSubscriptionsPublisher CepSubscriptions { get; } = new();
     public FakePriceFunctions Functions { get; } = new();
+    public FakeEmailSender Emails { get; } = new();
 
     protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
     {
@@ -96,6 +98,7 @@ public sealed class ApiFactory(
             services.Replace(ServiceDescriptor.Singleton<IQuotePublisher>(Quotes));
             services.Replace(ServiceDescriptor.Singleton<ICepSubscriptionsPublisher>(CepSubscriptions));
             services.Replace(ServiceDescriptor.Singleton<IPriceFunctions>(Functions));
+            services.Replace(ServiceDescriptor.Singleton<IEmailSender>(Emails));
         });
     }
 }

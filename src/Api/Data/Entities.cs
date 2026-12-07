@@ -2,15 +2,16 @@ using Microsoft.AspNetCore.Identity;
 
 namespace Api.Data;
 
-/// <summary>Account. Identity already carries EmailConfirmed, which Phase 5 (e-mail confirmation) will use.</summary>
+/// <summary>
+/// Account. Identity's EmailConfirmed decides whether alert e-mails are sent; signing in and creating subscriptions
+/// do not need it. E-mail preferences and notifications are in Shared.Notifications (the notifier uses them too).
+/// </summary>
 public class AppUser : IdentityUser
 {
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
 public enum PriceRule { Gte, Lte }
-
-public enum EmailFrequency { Immediate, Hourly, Daily }
 
 public class PriceSubscription
 {
@@ -41,12 +42,6 @@ public class PatternSubscription
     public DateTimeOffset CreatedAt { get; set; }
 }
 
-public static class AlertKinds
-{
-    public const string Price = "price";
-    public const string Pattern = "pattern";
-}
-
 /// <summary>An alert received from alerts-price or alerts-cep, stored once per <see cref="AlertId"/>.</summary>
 public class Alert
 {
@@ -60,7 +55,7 @@ public class Alert
     /// <summary>Price or pattern subscription, depending on <see cref="Kind"/>. No foreign key: the history outlives it.</summary>
     public Guid SubscriptionId { get; set; }
 
-    /// <summary>One of <see cref="AlertKinds"/>.</summary>
+    /// <summary>One of <see cref="Shared.Contracts.AlertKinds"/>.</summary>
     public required string Kind { get; set; }
 
     public required string Asset { get; set; }
@@ -78,11 +73,4 @@ public class Alert
 
     public DateTimeOffset ReceivedAt { get; set; }
     public DateTimeOffset? ReadAt { get; set; }
-}
-
-public class EmailPreference
-{
-    public required string UserId { get; set; }
-    public bool Enabled { get; set; } = true;
-    public EmailFrequency Frequency { get; set; } = EmailFrequency.Immediate;
 }

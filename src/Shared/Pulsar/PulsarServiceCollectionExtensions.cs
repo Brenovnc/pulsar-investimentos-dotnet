@@ -36,14 +36,4 @@ public static class PulsarServiceCollectionExtensions
         services.AddSingleton<IQuotePublisher, PulsarQuotePublisher>();
         return services;
     }
-
-    /// <summary>Starts a background service that logs the broker connection state. Used by the workers until they have real logic.</summary>
-    public static IServiceCollection AddPulsarConnectionLogger(this IServiceCollection services, string serviceName)
-    {
-        services.AddHostedService(sp => new PulsarConnectionLogger(
-            sp.GetRequiredService<IPulsarClient>(),
-            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<PulsarConnectionLogger>>(),
-            serviceName));
-        return services;
-    }
 }

@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using Api.Data;
 using Api.Pulsar;
 using Shared.Contracts;
+using Shared.Email;
 using Shared.Quotes;
 
 namespace Api.Tests;
@@ -66,6 +67,22 @@ public sealed class FakePriceFunctions : IPriceFunctions
     }
 
     public List<string> For(string functionName) => Calls.Where(c => c[1..] == functionName).ToList();
+}
+
+/// <summary>Records e-mails instead of talking to an SMTP server; <see cref="Failing"/> makes every send throw.</summary>
+public sealed class FakeEmailSender : IEmailSender
+{
+    public ConcurrentQueue<EmailMessage> Sent { get; } = new();
+    public volatile bool Failing;
+
+    public Task SendAsync(EmailMessage message, CancellationToken ct)
+    {
+        if (Failing) throw new InvalidOperationException("SMTP server unavailable");
+        Sent.Enqueue(message);
+        return Task.CompletedTask;
+    }
+
+    public List<EmailMessage> To(string address) => Sent.Where(m => m.To == address).ToList();
 }
 
 /// <summary>Records quotes; previous price = last quote recorded for the asset, like the real publisher.</summary>

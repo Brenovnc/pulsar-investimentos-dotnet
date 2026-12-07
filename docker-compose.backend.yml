@@ -6,6 +6,21 @@ x-pulsar-env: &pulsar-env
   Pulsar__ServiceUrl: ${PULSAR_URL:?set PULSAR_URL in .env}
   Pulsar__AdminUrl: ${PULSAR_ADMIN_URL:?set PULSAR_ADMIN_URL in .env}
 
+# Postgres of the API; the notifier reads users and preferences and writes notifications in it.
+x-db-env: &db-env
+  ConnectionStrings__Default: Host=postgres;Port=5432;Database=${POSTGRES_DB:-pulsar_investimentos};Username=${POSTGRES_USER:-pulsar};Password=${POSTGRES_PASSWORD:-pulsar}
+
+# E-mail of the API (confirmation) and the notifier (alerts), see README: the local Mailpit unless SMTP_* is in .env.
+# APP_URL: address of the interface (the frontend machine) in the links of the e-mails.
+x-email-env: &email-env
+  SMTP_HOST: ${SMTP_HOST:-mailpit}
+  SMTP_PORT: ${SMTP_PORT:-1025}
+  SMTP_USER: ${SMTP_USER:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  SMTP_FROM: ${SMTP_FROM:-}
+  SMTP_TLS: ${SMTP_TLS:-none}
+  APP_URL: ${APP_URL:-http://localhost:3000}
+
 # Price source of the ingestor (see README). BRAPI_TOKEN only in .env.
 x-ingestor-env: &ingestor-env
   PRICE_SOURCE: ${PRICE_SOURCE:-simulated}
@@ -67,8 +82,7 @@ services:
       context: .
       args: { PROJECT: Api }
     environment:
-      <<: [*pulsar-env, *topics-env]
-      ConnectionStrings__Default: Host=postgres;Port=5432;Database=${POSTGRES_DB:-pulsar_investimentos};Username=${POSTGRES_USER:-pulsar};Password=${POSTGRES_PASSWORD:-pulsar}
+      <<: [*pulsar-env, *topics-env, *db-env, *email-env]
       APPLY_MIGRATIONS: "true"
     ports:
       - "${API_PORT:-8000}:8080" # the frontend machine's nginx proxies to this
@@ -99,6 +113,15 @@ services:
 
   notifier:
     <<: *worker
+    environment:
+      <<: [*pulsar-env, *db-env, *email-env]
+      NOTIFIER_POLL_SECONDS: ${NOTIFIER_POLL_SECONDS:-5}
+      NOTIFIER_DAILY_TIME: ${NOTIFIER_DAILY_TIME:-08:00}
+      NOTIFIER_IMMEDIATE_MAX_AGE_MINUTES: ${NOTIFIER_IMMEDIATE_MAX_AGE_MINUTES:-60}
+      NOTIFIER_RETRY_LIMIT_HOURS: ${NOTIFIER_RETRY_LIMIT_HOURS:-24}
+    depends_on:
+      api:
+        condition: service_healthy # the API applies the migrations the notifier relies on
     build:
       context: .
       args: { PROJECT: Notifier }

@@ -93,6 +93,53 @@ O navegador nunca fala com o Pulsar: a API consome os tópicos e repassa pelo hu
 
 **Uma instância da API:** o SignalR roda sem backplane, então cada navegador precisa estar conectado à instância que consome os alertas. A assinatura Failover deixa uma segunda instância apenas de reserva.
 
+## E-mails (confirmação de cadastro e alertas)
+
+**Envio:** a API (confirmação de cadastro) e o notifier (alertas) usam o mesmo envio SMTP ([EmailSender.cs](src/Shared/Email/EmailSender.cs), com MailKit). Sem nada no `.env`, tudo vai para o Mailpit do Compose: nada sai da máquina e as mensagens aparecem em http://localhost:8025. Para enviar de verdade, preencha as variáveis abaixo no `.env` (veja o `.env.example`). Todo e-mail tem versão HTML e texto puro, em português, com link para abrir o sistema.
+
+| Variável | Padrão no Compose | Descrição |
+|---|---|---|
+| `SMTP_HOST` / `SMTP_PORT` | `mailpit` / `1025` | Servidor SMTP |
+| `SMTP_TLS` | `none` | `none`, `starttls` (porta 587) ou `ssl` (porta 465) |
+| `SMTP_USER` / `SMTP_PASSWORD` | (vazio) | Autenticação; sem usuário, não autentica. Só no `.env` |
+| `SMTP_FROM` | `Pulsar Investimentos <nao-responda@pulsar.local>` | Remetente |
+| `APP_URL` | `http://localhost:3000` | Endereço da interface usado nos links dos e-mails (em várias máquinas, o da máquina do frontend) |
+| `NOTIFIER_DAILY_TIME` | `08:00` | Horário do resumo diário (Brasília) |
+| `NOTIFIER_POLL_SECONDS` | `5` | Intervalo em que o notifier procura e-mails a enviar (o atraso máximo de um e-mail imediato) |
+| `NOTIFIER_IMMEDIATE_MAX_AGE_MINUTES` | `60` | Alerta mais antigo que isso (pela hora da cotação) não gera e-mail imediato |
+| `NOTIFIER_RETRY_LIMIT_HOURS` | `24` | Por quanto tempo, a partir da primeira falha, um envio que falha continua sendo tentado |
+
+**Confirmação de cadastro:** ao se cadastrar com e-mail e senha, o usuário recebe um link de confirmação (token do ASP.NET Identity, válido por 24 h). Sem confirmar, ele entra, cria assinaturas e vê os alertas na tela, mas não recebe alertas por e-mail, e a interface mostra um aviso com "Reenviar e-mail". Se o envio falhar no cadastro, a conta é criada assim mesmo e o aviso permite reenviar.
+
+| Método e rota | Descrição |
+|---|---|
+| `GET /api/auth/me` | Inclui `emailConfirmed` (lido do banco, então muda assim que o link é aberto) |
+| `GET /api/auth/confirm-email?userId=&code=` | O link do e-mail. Redireciona para `/?emailConfirmed=ok` ou `/?emailConfirmed=invalid` |
+| `POST /api/auth/resend-confirmation` | Reenvia o link: 204; 409 se já confirmado; 503 se o SMTP não aceitar agora. Mesmo limite por IP do login |
+| `GET /api/preferences/email` | `{ enabled, frequency }`; sem nada salvo: `true`, `immediate` |
+| `PUT /api/preferences/email` | `{ enabled, frequency }` com `frequency` = `immediate`, `hourly` ou `daily`. Vale para os alertas que chegarem depois |
+
+**Notifier:** consome `alerts-price` e `alerts-cep` com a assinatura `notifier` (durável, Failover), independente da assinatura `api`. A assinatura `notifier` é criada no fim do tópico (posição inicial Latest), para a primeira subida não enviar e-mails de alertas antigos; por ser durável, depois de criada ela guarda o que chegar com o notifier parado. Já a assinatura `api` começa do início, porque só preenche o histórico. Para cada alerta o notifier lê no Postgres o usuário (e-mail e confirmação), a assinatura e as preferências:
+
+| Situação | O que acontece |
+|---|---|
+| Assinatura removida (ou usuário inexistente) | Ignorado, como faz a API |
+| E-mail não confirmado | Sem e-mail (o alerta continua no histórico e na tela) |
+| E-mails desligados | Sem e-mail |
+| Imediato | Um e-mail por alerta, em até `NOTIFIER_POLL_SECONDS`; alerta mais antigo que `NOTIFIER_IMMEDIATE_MAX_AGE_MINUTES` não gera e-mail |
+| Por hora | Guardado até a próxima hora cheia; sai um resumo com os alertas pendentes, agrupados por ativo. Só entram alertas do período do resumo (o de 15h, os de 14h a 15h) |
+| Diário | O mesmo, às `NOTIFIER_DAILY_TIME` (Brasília), com os alertas das 24 h anteriores |
+
+Um alerta antigo demais (por exemplo, acumulado no tópico enquanto o notifier estava parado) aparece no log como `TooOld` e continua no histórico da interface. Um alerta que chega segundos depois de fechado o período do seu resumo também fica de fora, porque aquele resumo já pode ter saído.
+
+Um único BackgroundService com relógio ([NotificationDispatcher.cs](src/Notifier/Notifications/NotificationDispatcher.cs)) envia o que está vencido: notificações imediatas uma a uma e, para resumos, um e-mail por usuário. Desligar os e-mails antes da hora do resumo cancela os pendentes.
+
+**Sem repetir e sem perder:** cada alerta vira no máximo uma linha da tabela `Notifications`, que tem restrição única em `alert_id` (`INSERT ... ON CONFLICT DO NOTHING`): um alerta entregue de novo pelo Pulsar não gera um segundo e-mail. A mensagem só é confirmada no Pulsar depois de gravada; com o Postgres fora do ar, o notifier espera e tenta de novo. Uma falha de envio mantém a notificação pendente e tenta de novo com espera crescente (15 s, 30 s, 1 min… até 30 min entre tentativas), até `NOTIFIER_RETRY_LIMIT_HOURS` depois da primeira falha (`FirstFailedAt`); a última tentativa cai exatamente nesse prazo e, se falhar, a notificação fica `Failed` e não é mais tentada. O último erro fica em `LastError`. O resultado é gravado logo depois de cada envio; só se o processo cair exatamente entre o envio e a gravação o mesmo e-mail pode sair duas vezes. Uma trava do Postgres (advisory lock) faz com que só uma instância do notifier envie por vez.
+
+**Acesso ao banco:** o notifier é o único worker que acessa o Postgres (lê usuários, assinaturas e preferências; grava notificações). A API continua dona do esquema e das migrations, e o Compose só sobe o notifier depois que a API está saudável.
+
+**Chaves de Data Protection:** as chaves que assinam o cookie de sessão e os tokens de confirmação ficam no Postgres (tabela `DataProtectionKeys`), com nome de aplicação fixo (`pulsar-investimentos`). Recriar o contêiner da API não encerra sessões nem invalida links de confirmação.
+
 ## Tópicos: retenção e compactação
 
 A API aplica estas políticas (por tópico, via Admin REST) ao subir, sempre com os mesmos valores (idempotente), e tenta de novo, com espera crescente, enquanto o Pulsar não responde. Cada política aplicada aparece no log da API (`Topic raw-opportunities: retention and TTL 4320 min`). Nenhum tópico é apagado por inatividade.

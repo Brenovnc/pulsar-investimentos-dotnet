@@ -8,6 +8,7 @@ using DotPulsar.Extensions;
 using Microsoft.AspNetCore.SignalR;
 using Shared;
 using Shared.Contracts;
+using Shared.Pulsar;
 
 namespace Api.Alerts;
 

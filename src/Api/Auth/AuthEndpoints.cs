@@ -7,7 +7,11 @@ namespace Api.Auth;
 
 public record RegisterRequest(string? Email, string? Password);
 public record LoginRequest(string? Email, string? Password);
-public record MeResponse(string Id, string Email);
+/// <summary>EmailConfirmed false: the interface shows a warning with "reenviar e-mail"; alerts are not e-mailed.</summary>
+public record MeResponse(string Id, string Email, bool EmailConfirmed)
+{
+    public static MeResponse From(AppUser user) => new(user.Id, user.Email!, user.EmailConfirmed);
+}
 
 public static class AuthEndpoints
 {
@@ -20,11 +24,30 @@ public static class AuthEndpoints
         // Call before the first POST (and the SPA keeps the cookie fresh after login/logout).
         group.MapGet("/csrf", (HttpContext ctx) => Results.Ok(new { token = CsrfTokens.Issue(ctx) }));
 
-        group.MapGet("/me", (ClaimsPrincipal user) =>
-            Results.Ok(new MeResponse(user.FindFirstValue(ClaimTypes.NameIdentifier)!, user.FindFirstValue(ClaimTypes.Email)!)))
+        // Read from the database: EmailConfirmed changes after sign-in, when the link in the e-mail is opened.
+        group.MapGet("/me", async (ClaimsPrincipal principal, UserManager<AppUser> users) =>
+            await users.GetUserAsync(principal) is { } user ? Results.Ok(MeResponse.From(user)) : Results.Unauthorized())
             .RequireAuthorization();
 
-        group.MapPost("/register", async (RegisterRequest req, UserManager<AppUser> users, SignInManager<AppUser> signIn, HttpContext ctx) =>
+        // The link of the confirmation e-mail. A GET, so it cannot be CSRF-protected; it only proves the token.
+        // Back to the interface, which reads ?emailConfirmed=ok|invalid.
+        group.MapGet("/confirm-email", async (string? userId, string? code, EmailConfirmation confirmation) =>
+            Results.Redirect(await confirmation.ConfirmAsync(userId, code) ? "/?emailConfirmed=ok" : "/?emailConfirmed=invalid"));
+
+        group.MapPost("/resend-confirmation", async (ClaimsPrincipal principal, UserManager<AppUser> users,
+            EmailConfirmation confirmation, ILoggerFactory loggers, CancellationToken ct) =>
+        {
+            if (await users.GetUserAsync(principal) is not { } user) return Results.Unauthorized();
+            if (user.EmailConfirmed)
+                return Results.Json(new { title = "E-mail already confirmed." }, statusCode: StatusCodes.Status409Conflict);
+            if (!await TrySendConfirmationAsync(confirmation, user, loggers, ct))
+                return Results.Json(new { title = "Could not send the e-mail now. Try again in a few minutes." },
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            return Results.NoContent();
+        }).RequireAuthorization().RequireRateLimiting(RateLimitPolicy);
+
+        group.MapPost("/register", async (RegisterRequest req, UserManager<AppUser> users, SignInManager<AppUser> signIn,
+            EmailConfirmation confirmation, ILoggerFactory loggers, HttpContext ctx) =>
         {
             var errors = new Dictionary<string, string[]>();
             if (string.IsNullOrWhiteSpace(req.Email) || !new EmailAddressAttribute().IsValid(req.Email))
@@ -42,12 +65,10 @@ public static class AuthEndpoints
                     .ToDictionary(g => g.Key, g => g.Select(e => e.Description).ToArray()));
             }
 
-            // Without e-mail confirmation (Phase 5) the new account is signed in right away.
-            if (signIn.Options.SignIn.RequireConfirmedEmail)
-                return Results.Accepted(value: new { message = "Confirm your e-mail to sign in." });
-
+            // The account works right away; a failed send is logged and the interface offers "reenviar e-mail".
+            await TrySendConfirmationAsync(confirmation, user, loggers, ctx.RequestAborted);
             await SignInAndRefreshCsrf(user, signIn, ctx);
-            return Results.Created("/api/auth/me", new MeResponse(user.Id, user.Email!));
+            return Results.Created("/api/auth/me", MeResponse.From(user));
         }).RequireRateLimiting(RateLimitPolicy);
 
         group.MapPost("/login", async (LoginRequest req, UserManager<AppUser> users, SignInManager<AppUser> signIn, HttpContext ctx) =>
@@ -60,12 +81,10 @@ public static class AuthEndpoints
             var result = await signIn.CheckPasswordSignInAsync(user, req.Password, lockoutOnFailure: true);
             if (result.IsLockedOut)
                 return Results.Json(new { title = "Too many attempts. Try again in a few minutes." }, statusCode: StatusCodes.Status429TooManyRequests);
-            if (result.IsNotAllowed)
-                return Results.Json(new { title = "Confirm your e-mail before signing in." }, statusCode: StatusCodes.Status403Forbidden);
             if (!result.Succeeded) return invalid;
 
             await SignInAndRefreshCsrf(user, signIn, ctx);
-            return Results.Ok(new MeResponse(user.Id, user.Email!));
+            return Results.Ok(MeResponse.From(user));
         }).RequireRateLimiting(RateLimitPolicy);
 
         group.MapPost("/logout", async (SignInManager<AppUser> signIn, HttpContext ctx) =>
@@ -75,6 +94,21 @@ public static class AuthEndpoints
             CsrfTokens.Issue(ctx);
             return Results.NoContent();
         });
+    }
+
+    private static async Task<bool> TrySendConfirmationAsync(EmailConfirmation confirmation, AppUser user, ILoggerFactory loggers,
+        CancellationToken ct)
+    {
+        try
+        {
+            await confirmation.SendAsync(user, ct);
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            loggers.CreateLogger(typeof(AuthEndpoints)).LogWarning(ex, "Could not send the confirmation e-mail to user {UserId}", user.Id);
+            return false;
+        }
     }
 
     private static async Task SignInAndRefreshCsrf(AppUser user, SignInManager<AppUser> signIn, HttpContext ctx)

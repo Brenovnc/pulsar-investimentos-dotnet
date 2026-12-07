@@ -18,6 +18,7 @@
     .ok { color: #047857; } .erro { color: #b91c1c; } .aviso { color: #b45309; } .mudo { color: #6b7280; }
     .tag { display: inline-block; min-width: 6.5rem; font-weight: 600; }
     .lido { color: #9ca3af; }
+    .aviso-caixa { background: #fffbeb; border: 1px solid #fcd34d; border-radius: .4rem; padding: .5rem .75rem; margin-top: .5rem; }
   </style>
 </head>
 <body>
@@ -37,9 +38,29 @@
     </div>
     <div id="logged-in" hidden>Conectado como <strong id="me"></strong> <button id="logout">Sair</button></div>
     <div id="auth-msg" class="erro"></div>
+    <p id="confirm-result" hidden></p>
+    <div id="unconfirmed" class="aviso-caixa" hidden>
+      Seu e-mail ainda não foi confirmado: você pode usar o sistema, mas não receberá alertas por e-mail.
+      Abra o link que enviamos para você.
+      <button id="resend">Reenviar e-mail</button> <span id="resend-msg"></span>
+    </div>
   </section>
 
   <div id="app" hidden>
+    <section>
+      <h2>Alertas por e-mail</h2>
+      <form id="prefs-form">
+        <label><input type="checkbox" name="enabled" style="width:auto"> Receber alertas por e-mail</label>
+        <select name="frequency">
+          <option value="immediate">um e-mail por alerta</option>
+          <option value="hourly">resumo por hora</option>
+          <option value="daily">resumo diário</option>
+        </select>
+        <button>Salvar</button>
+        <span id="prefs-msg"></span>
+      </form>
+    </section>
+
     <section>
       <h2>Assinaturas</h2>
       <form id="price-form">
@@ -216,19 +237,42 @@
       catch { setHub('falhou; tentando de novo…', 'erro'); setTimeout(() => connection?.state === 'Disconnected' && start(), 5000); }
     }
 
+    // ---- E-mail preferences ----
+    async function loadPrefs() {
+      const p = await api('GET', '/api/preferences/email');
+      $('prefs-form').enabled.checked = p.enabled; $('prefs-form').frequency.value = p.frequency;
+    }
+    $('prefs-form').onsubmit = async e => {
+      e.preventDefault();
+      const f = e.target;
+      try { await api('PUT', '/api/preferences/email', { enabled: f.enabled.checked, frequency: f.frequency.value }); $('prefs-msg').textContent = 'salvo'; $('prefs-msg').className = 'ok'; }
+      catch (err) { $('prefs-msg').textContent = err.message; $('prefs-msg').className = 'erro'; }
+    };
+
+    // ---- E-mail confirmation: the link in the e-mail comes back here with ?emailConfirmed=ok|invalid ----
+    const confirmResult = new URLSearchParams(location.search).get('emailConfirmed');
+    if (confirmResult) {
+      $('confirm-result').hidden = false;
+      $('confirm-result').textContent = confirmResult === 'ok' ? 'E-mail confirmado. Você passa a receber os alertas por e-mail.' : 'Link de confirmação inválido ou vencido. Entre e use "Reenviar e-mail".';
+      $('confirm-result').className = confirmResult === 'ok' ? 'ok' : 'erro';
+      history.replaceState(null, '', '/');
+    }
+    $('resend').onclick = async () => {
+      try { await api('POST', '/api/auth/resend-confirmation'); $('resend-msg').textContent = 'enviado; confira sua caixa de entrada'; $('resend-msg').className = 'ok'; }
+      catch (err) { $('resend-msg').textContent = err.message; $('resend-msg').className = 'erro'; }
+    };
+
     // ---- Session ----
     async function signedIn(me) {
       $('me').textContent = me.email; $('logged-out').hidden = true; $('logged-in').hidden = false; $('app').hidden = false;
-      await loadSubs();
+      $('unconfirmed').hidden = me.emailConfirmed;
+      await Promise.all([loadSubs(), loadPrefs()]);
       connect();
     }
     $('auth-form').onsubmit = async e => {
       e.preventDefault(); $('auth-msg').textContent = '';
       const action = e.submitter.dataset.action;
-      try {
-        const res = await api('POST', `/api/auth/${action}`, { email: $('email').value, password: $('password').value });
-        res.id ? signedIn(res) : $('auth-msg').textContent = res.message; // 202: e-mail confirmation required
-      }
+      try { signedIn(await api('POST', `/api/auth/${action}`, { email: $('email').value, password: $('password').value })); }
       catch (err) { $('auth-msg').textContent = err.message; }
     };
     $('logout').onclick = async () => {

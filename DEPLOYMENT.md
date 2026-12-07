@@ -82,6 +82,7 @@ Acesse `http://IP_DA_MAQUINA_3:3000`. Os comandos são os mesmos das opções an
 ## Configuração por máquina
 
 - **Retenção dos tópicos** (`PulsarTopics__*`): quem aplica é a API, então as variáveis vão no `.env` da máquina do **backend** (ou no único `.env`, na opção A). Os padrões já servem; o principal é `raw-opportunities` com 3 dias, para o preço anterior sobreviver ao fim de semana com a brapi (detalhes no README).
+- **E-mail** (`SMTP_*`, `APP_URL`): vai no `.env` do **backend** (a API envia a confirmação; o notifier, os alertas). Sem `SMTP_*`, os e-mails ficam no Mailpit do backend (`http://IP_DA_MAQUINA_DO_BACKEND:8025`). `APP_URL` precisa ser o endereço da interface como o navegador a vê (`http://IP_DA_MAQUINA_DO_FRONTEND:3000`); com `localhost`, os links dos e-mails só funcionam na própria máquina.
 - **`API_URL`** (frontend): só esquema, host e porta, sem `/` no fim (`http://IP_DA_MAQUINA_DO_BACKEND:8000`); pode ser IP ou nome. O nginx resolve o nome a cada requisição (cache de 10 s), então recriar ou mover a API não exige reiniciar o frontend.
 
 ## Por que o `advertisedAddress` importa
@@ -91,7 +92,7 @@ O cliente conecta em `PULSAR_URL`, mas o broker responde com o endereço que ele
 ## Verificação rápida
 
 1. `docker compose ps` (ou `-f <arquivo> ps`): todos os serviços `healthy`.
-2. Os logs de `ingestor`, `cep-worker` e `notifier` mostram `connected to Pulsar`; o do ingestor também mostra `Desired assets rebuilt` e, com assinaturas criadas, `Quote published`.
+2. Os logs de `ingestor`, `cep-worker` e `notifier` mostram `connected to Pulsar`; o do ingestor também mostra `Desired assets rebuilt` e, com assinaturas criadas, `Quote published`. Com alertas, o do notifier mostra uma linha por alerta (`Queued`, `EmailNotConfirmed`…) e `E-mail sent to user` a cada envio.
 3. Abra o frontend: a página provisória mostra "API: online".
 4. Teste de ponta a ponta pelo nginx (o mesmo caminho do navegador), com a pilha no ar:
 
@@ -101,6 +102,15 @@ O cliente conecta em `PULSAR_URL`, mas o broker responde com o endereço que ele
    ```
 
    O roteiro cadastra um usuário novo, cria uma assinatura de preço (`vale3.sa`, normalizado para VALE3, regra `gte` 70) e uma de padrão para VALE3. Depois simula 65, 75 e 76: só o 75 cruza o alvo e gera alerta. Por fim, confere o limite por usuário. Cada linha diz o resultado esperado. Acompanhe em paralelo com `docker compose logs -f ingestor cep-worker`: aparecem `Started polling VALE3`, as linhas `Quote published` e, quando o simulador faz 3 quedas seguidas, `CEP alert ... consecutive_drops`. Se o PowerShell bloquear o script, rode `powershell -ExecutionPolicy Bypass -File scripts/e2e.ps1`.
+
+   Para os e-mails (com o SMTP no Mailpit, o padrão):
+
+   ```powershell
+   ./scripts/email-e2e.ps1                             # uma máquina
+   ./scripts/email-e2e.ps1 -BaseUrl http://IP_DA_MAQUINA_DO_FRONTEND:3000 -MailUrl http://IP_DA_MAQUINA_DO_BACKEND:8025
+   ```
+
+   O roteiro cadastra um usuário novo, abre o link de confirmação que chegou no Mailpit, cria uma assinatura de preço (PETR4, `gte` 50), simula 45 e 55 e mostra o e-mail de alerta (texto e HTML). Os e-mails também aparecem em http://localhost:8025.
 5. Veja os alertas de preço (um por assinatura que cruzou; Ctrl+C para sair) e os logs das Functions:
 
    ```powershell

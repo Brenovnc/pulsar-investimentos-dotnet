@@ -3,15 +3,18 @@ using System.Threading.RateLimiting;
 using Api.Alerts;
 using Api.Auth;
 using Api.Data;
+using Api.Preferences;
 using Api.Pulsar;
 using Api.Quotes;
 using Api.Realtime;
 using Api.Subscriptions;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Http.Resilience;
 using Polly;
+using Shared.Email;
 using Shared.Pulsar;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -67,11 +70,21 @@ builder.Services
         o.Password.RequireNonAlphanumeric = false;
         o.Lockout.MaxFailedAccessAttempts = 5;
         o.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(5);
-        // Phase 5 turns this on (Auth__RequireConfirmedEmail=true); the model is already there.
-        o.SignIn.RequireConfirmedEmail = builder.Configuration.GetValue<bool>("Auth:RequireConfirmedEmail");
+        // An unconfirmed account signs in and creates subscriptions; only alert e-mails wait for the confirmation.
+        o.SignIn.RequireConfirmedEmail = false;
     })
     .AddEntityFrameworkStores<AppDbContext>()
-    .AddSignInManager();
+    .AddSignInManager()
+    .AddDefaultTokenProviders(); // e-mail confirmation tokens
+
+builder.Services.AddEmailSending(builder.Configuration);
+builder.Services.AddScoped<EmailConfirmation>();
+
+// Keys in Postgres and a fixed application name (by default it derives from the content path): a recreated or
+// second API instance reads the same key ring, so sessions and confirmation links stay valid.
+builder.Services.AddDataProtection()
+    .SetApplicationName("pulsar-investimentos")
+    .PersistKeysToDbContext<AppDbContext>();
 
 builder.Services.AddAuthentication(IdentityConstants.ApplicationScheme).AddIdentityCookies();
 builder.Services.ConfigureApplicationCookie(o =>
@@ -140,6 +153,7 @@ app.MapAuthEndpoints();
 app.MapSubscriptionEndpoints();
 app.MapQuoteEndpoints();
 app.MapAlertEndpoints();
+app.MapEmailPreferenceEndpoints();
 app.MapHub<MarketHub>(MarketHub.Path);
 
 app.Run();
